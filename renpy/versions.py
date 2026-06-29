@@ -20,6 +20,7 @@
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import collections
+import os
 import pathlib
 import site
 import socket
@@ -52,8 +53,10 @@ branch_to_version: dict[str, Version] = {}
 
 
 Version("main", (8, 7, 0), "TBD")
+Version("development", (8, 7, 0), "TBD")
 
 Version("fix", (8, 6, 3), "Real Artists Ship")
+Version("release", (8, 6, 3), "Real Artists Ship")
 
 
 class VersionDict(TypedDict):
@@ -239,7 +242,7 @@ def get_git_version(nightly: bool = False) -> VersionDict:
         version_obj = branch_to_version["main"]
 
     semver = (*version_obj.semver, commit)
-    official = socket.gethostname() == "eileen"
+    official = socket.gethostname() == "eileen" or os.environ.get("OKAPY_OFFICIAL_BUILD") == "true"
 
     return VersionDict(
         semver=semver,
