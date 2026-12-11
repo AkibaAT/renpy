@@ -398,6 +398,7 @@ init python:
     build.classify_renpy("doc/_sources/", None)
     build.classify_renpy("doc/**", "source")
     build.classify_renpy("LICENSE.txt", "source")
+    build.classify_renpy("public_key.pem", "source")
 
     build.classify_renpy("sphinx/", "source_only")
     build.classify_renpy("sphinx/build.sh", "source_only")
