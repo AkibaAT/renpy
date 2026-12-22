@@ -104,6 +104,37 @@ def test_tlid_includes_non_say_code_when_configured(mocker, translation_environm
     assert first != second
 
 
+def test_tlid_setting_applies_to_files_loaded_later(mocker, tmp_path, translation_environment):
+    """
+    Tests that defining the variable in a script changes later identifiers.
+    """
+
+    mocker.patch.object(renpy.config, "tlid_only_considers_say", True)
+    mocker.patch.object(renpy.config, "basedir", str(tmp_path))
+    mocker.patch.object(renpy.config, "renpy_base", str(tmp_path))
+
+    script = renpy.script.Script.__new__(renpy.script.Script)
+    script.namemap = {}
+    script.key = None
+    script.serial = 0
+    script.record_pycode = True
+    script.all_pycode = []
+    script.all_stmts = None
+    script.need_analysis = []
+    script.need_compress = []
+    script.translator = translation.ScriptTranslator()
+    mocker.patch.object(renpy.game, "script", script)
+
+    (tmp_path / "01compat.rpy").write_text("define config.tlid_only_considers_say = False\n")
+    _, statements = script.load_file(str(tmp_path), "01compat.rpy")
+    script.finish_load(statements, [])
+
+    first = create_translation_id("voice first.ogg")
+    second = create_translation_id("voice second.ogg")
+
+    assert first != second
+
+
 GOLDEN_SCRIPT = """\
 label start:
     e "Hello."
