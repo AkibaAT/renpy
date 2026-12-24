@@ -1,0 +1,1126 @@
+name: Build Oka'Py Engine
+
+on:
+  schedule:
+    - cron: '23 2 * * *'  # GitHub delays runs at the full hour
+  workflow_dispatch:
+    inputs:
+      nightly:
+        description: 'Build as nightly (ignored on version branches and tags)'
+        type: boolean
+        default: false
+  push:
+    branches:
+      - release
+      - 'okapy/*'  # One branch for each older Ren'Py version
+    tags:
+      - 'v*'  # Only tags are published as releases
+
+permissions:
+  contents: read
+
+env:
+  OKAPY_OFFICIAL_BUILD: "true"
+  NOPULL: "1"  # Prevent nightly/git.sh from changing branches
+
+# Builds of one branch finish in push order.
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  # ============================================================================
+  # Choose what to build and where to publish it
+  # ============================================================================
+  info:
+    name: Build info
+    runs-on: ubuntu-26.04
+    outputs:
+      renpy_build: ${{ steps.info.outputs.renpy_build }}
+      version: ${{ steps.info.outputs.version }}
+      channel: ${{ steps.info.outputs.channel }}
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Finds the branch a tag is on
+        filter: tree:0
+
+    - name: Determine build info
+      id: info
+      run: |
+        python3 -I renpy/versions.py
+        VERSION=$(grep "^version = " renpy/vc_version.py | cut -d"'" -f2)
+        SEMVER=${VERSION%.*}
+        CHANNEL=""
+
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+
+        # Version branches and tags have the same name in both repositories.
+        case "$GITHUB_REF" in
+          refs/tags/*)
+            RENPY_BUILD_REF=$GITHUB_REF
+
+            if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+              fail "Tag $GITHUB_REF_NAME contains Ren'Py $VERSION."
+            elif git merge-base --is-ancestor HEAD origin/release; then
+              CHANNEL=Release
+            elif git merge-base --is-ancestor HEAD "origin/okapy/$SEMVER"; then
+              CHANNEL=Version
+            else
+              fail "Tag $GITHUB_REF_NAME isn't on release or okapy/$SEMVER."
+            fi
+            ;;
+
+          refs/heads/okapy/*)
+            RENPY_BUILD_REF=$GITHUB_REF
+
+            if [[ "$GITHUB_REF_NAME" != "okapy/$SEMVER" ]]; then
+              fail "Branch $GITHUB_REF_NAME contains Ren'Py $VERSION."
+            fi
+            ;;
+
+          refs/heads/release)
+            RENPY_BUILD_REF=$GITHUB_REF
+            ;;
+
+          *)
+            RENPY_BUILD_REF=refs/heads/docker
+
+            if [[ "$GITHUB_EVENT_NAME" == "schedule" || "$NIGHTLY" == "true" ]]; then
+              CHANNEL=Nightly
+            fi
+            ;;
+        esac
+
+        # Annotated tags list their commit last.
+        RENPY_BUILD=$(git ls-remote https://github.com/AkibaAT/renpy-build.git "$RENPY_BUILD_REF" "$RENPY_BUILD_REF^{}" | tail -n 1 | cut -f 1)
+
+        if [[ -z "$RENPY_BUILD" ]]; then
+          fail "AkibaAT/renpy-build has no ${RENPY_BUILD_REF#refs/*/}."
+        fi
+
+        {
+          echo "renpy_build=$RENPY_BUILD"
+          echo "version=$VERSION"
+          echo "channel=$CHANNEL"
+        } | tee -a "$GITHUB_OUTPUT"
+      env:
+        NIGHTLY: ${{ inputs.nightly }}
+
+  tests:
+    name: Tests
+    needs: info
+    uses: ./.github/workflows/test.yml
+
+  # ============================================================================
+  # Linux x86_64 (native build)
+  # ============================================================================
+  linux-x86:
+    name: Linux x86_64
+    needs: info
+    runs-on: ubuntu-26.04
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/steamworks_sdk_165.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-linux-x86-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-linux-x86-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Check if Steamworks SDK exists
+      id: check-steam
+      run: echo "exists=$([[ -f renpy-build/tars/steamworks_sdk_165.zip ]] && echo true || echo false)" >> $GITHUB_OUTPUT
+
+    - name: Checkout Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      uses: actions/checkout@v4
+      with:
+        repository: rlabrecque/SteamworksSDK
+        ref: df2baabf574a738ef1ea90a7e89339107fc0a279
+        path: renpy-build/steam/sdk
+
+    - name: Package Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      run: |
+        cd renpy-build/steam && zip -r steamworks_sdk_165.zip sdk
+        mv steamworks_sdk_165.zip ../tars/ && cd .. && rm -rf steam
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build Linux x86_64
+      working-directory: renpy-build
+      run: ./build.sh --platforms linux --archs x86_64
+
+    - name: Package artifacts
+      run: |
+        tar -czvf lib-linux-x86_64.tar.gz -C renpy-build/renpy/lib py3-linux-x86_64
+        # Include shared Python lib (contains sitecustomize.pyc with renpy_build_official)
+        # Use subshell to expand glob in the correct directory
+        (cd renpy-build/renpy/lib && tar -czvf ../../../lib-python.tar.gz python3.*)
+        # Include generated launcher scripts
+        tar -czvf launcher-scripts.tar.gz -C renpy-build/renpy renpy.sh
+
+    - name: Upload lib artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: lib-linux-x86_64
+        path: lib-linux-x86_64.tar.gz
+        retention-days: 1
+
+    - name: Upload shared Python lib
+      uses: actions/upload-artifact@v4
+      with:
+        name: lib-python
+        path: lib-python.tar.gz
+        retention-days: 1
+
+    - name: Upload launcher scripts
+      uses: actions/upload-artifact@v4
+      with:
+        name: launcher-scripts
+        path: launcher-scripts.tar.gz
+        retention-days: 1
+
+  # ============================================================================
+  # Linux ARM64 (native build)
+  # ============================================================================
+  linux-arm:
+    name: Linux ARM64
+    needs: info
+    runs-on: ubuntu-26.04-arm
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/steamworks_sdk_165.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-linux-arm-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-linux-arm-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Check if Steamworks SDK exists
+      id: check-steam
+      run: echo "exists=$([[ -f renpy-build/tars/steamworks_sdk_165.zip ]] && echo true || echo false)" >> $GITHUB_OUTPUT
+
+    - name: Checkout Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      uses: actions/checkout@v4
+      with:
+        repository: rlabrecque/SteamworksSDK
+        ref: df2baabf574a738ef1ea90a7e89339107fc0a279
+        path: renpy-build/steam/sdk
+
+    - name: Package Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      run: |
+        cd renpy-build/steam && zip -r steamworks_sdk_165.zip sdk
+        mv steamworks_sdk_165.zip ../tars/ && cd .. && rm -rf steam
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build Linux ARM64
+      working-directory: renpy-build
+      run: ./build.sh --platforms linux --archs aarch64
+
+    - name: Package artifacts
+      run: tar -czvf lib-linux-aarch64.tar.gz -C renpy-build/renpy/lib py3-linux-aarch64
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: lib-linux-aarch64
+        path: lib-linux-aarch64.tar.gz
+        retention-days: 1
+
+  # ============================================================================
+  # Windows x86_64 (cross-compile)
+  # ============================================================================
+  windows:
+    name: Windows x86_64
+    needs: info
+    runs-on: ubuntu-26.04
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/steamworks_sdk_165.zip
+          renpy-build/tars/angle-x64-2026-12-06.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-windows-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-windows-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Cache Windows sysroot
+      uses: actions/cache@v4
+      with:
+        path: renpy-build/tmp/cross.windows-x86_64
+        key: windows-sysroot-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Download ANGLE
+      run: |
+        if [ ! -f renpy-build/tars/angle-x64-2026-12-06.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/angle-x64-2026-12-06.zip \
+            https://github.com/mmozeiko/build-angle/releases/download/2026-12-06/angle-x64-2026-12-06.zip
+        fi
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Check if Steamworks SDK exists
+      id: check-steam
+      run: echo "exists=$([[ -f renpy-build/tars/steamworks_sdk_165.zip ]] && echo true || echo false)" >> $GITHUB_OUTPUT
+
+    - name: Checkout Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      uses: actions/checkout@v4
+      with:
+        repository: rlabrecque/SteamworksSDK
+        ref: df2baabf574a738ef1ea90a7e89339107fc0a279
+        path: renpy-build/steam/sdk
+
+    - name: Package Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      run: |
+        cd renpy-build/steam && zip -r steamworks_sdk_165.zip sdk
+        mv steamworks_sdk_165.zip ../tars/ && cd .. && rm -rf steam
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build Windows
+      working-directory: renpy-build
+      run: ./build.sh --platforms windows --archs x86_64
+
+    - name: Package artifacts
+      run: |
+        tar -czvf lib-windows-x86_64.tar.gz -C renpy-build/renpy/lib py3-windows-x86_64
+        cp renpy-build/renpy/7z.sfx 7z.sfx
+
+    - name: Upload lib artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: lib-windows-x86_64
+        path: lib-windows-x86_64.tar.gz
+        retention-days: 1
+
+    - name: Upload 7z.sfx
+      uses: actions/upload-artifact@v4
+      with:
+        name: 7z-sfx
+        path: 7z.sfx
+        retention-days: 1
+
+  # ============================================================================
+  # Web (Emscripten/WASM)
+  # ============================================================================
+  web:
+    name: Web
+    needs: info
+    runs-on: ubuntu-26.04
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-web-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-web-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Cache Emscripten
+      uses: actions/cache@v4
+      with:
+        path: renpy-build/tmp/cross.web-wasm/upstream/emscripten/cache
+        key: emscripten-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build Web
+      working-directory: renpy-build
+      run: ./build.sh --platforms web --archs wasm
+
+    - name: Package artifacts
+      run: tar -czvf web.tar.gz -C renpy-build/renpy web
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: web
+        path: web.tar.gz
+        retention-days: 1
+
+  # ============================================================================
+  # Android (all architectures)
+  # Note: Android NDK only provides x86_64 Linux binaries
+  # ============================================================================
+  android:
+    name: Android
+    needs: info
+    runs-on: ubuntu-26.04
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/android-ndk-r29-linux.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-android-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-android-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Cache Android sysroot
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tmp/cross.android-arm64_v8a
+          renpy-build/tmp/cross.android-x86_64
+        key: android-sysroot-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Download Android NDK
+      run: |
+        if [ ! -f renpy-build/tars/android-ndk-r29-linux.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/android-ndk-r29-linux.zip \
+            https://dl.google.com/android/repository/android-ndk-r29-linux.zip
+        fi
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build Android
+      working-directory: renpy-build
+      run: ./build.sh --platforms android
+
+    - name: Package artifacts
+      run: tar -czvf rapt.tar.gz -C renpy-build/renpy rapt
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: rapt
+        path: rapt.tar.gz
+        retention-days: 1
+
+  # ============================================================================
+  # macOS (cross-compile from Linux ARM64)
+  # ============================================================================
+  macos:
+    name: macOS
+    needs: info
+    runs-on: ubuntu-26.04-arm
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/steamworks_sdk_165.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-macos-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-macos-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Cache macOS sysroot
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tmp/cross.mac-x86_64
+          renpy-build/tmp/cross.mac-arm64
+        key: macos-sysroot-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Install 1Password CLI
+      uses: 1password/install-cli-action@v1
+
+    - name: Download macOS SDK from 1Password
+      run: |
+        mkdir -p renpy-build/tars
+        op read "op://renpy/MacOSX12.3.sdk.tar/MacOSX12.3.sdk.tar.bz2" --out-file renpy-build/tars/MacOSX12.3.sdk.tar.bz2
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Check if Steamworks SDK exists
+      id: check-steam
+      run: echo "exists=$([[ -f renpy-build/tars/steamworks_sdk_165.zip ]] && echo true || echo false)" >> $GITHUB_OUTPUT
+
+    - name: Checkout Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      uses: actions/checkout@v4
+      with:
+        repository: rlabrecque/SteamworksSDK
+        ref: df2baabf574a738ef1ea90a7e89339107fc0a279
+        path: renpy-build/steam/sdk
+
+    - name: Package Steamworks SDK
+      if: steps.check-steam.outputs.exists != 'true'
+      run: |
+        cd renpy-build/steam && zip -r steamworks_sdk_165.zip sdk
+        mv steamworks_sdk_165.zip ../tars/ && cd .. && rm -rf steam
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build macOS
+      working-directory: renpy-build
+      run: ./build.sh --platforms mac
+
+    - name: Package artifacts
+      run: tar -czvf lib-mac-universal.tar.gz -C renpy-build/renpy/lib py3-mac-universal
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: lib-mac-universal
+        path: lib-mac-universal.tar.gz
+        retention-days: 1
+
+  # ============================================================================
+  # iOS (cross-compile from Linux ARM64)
+  # ============================================================================
+  ios:
+    name: iOS
+    needs: info
+    runs-on: ubuntu-26.04-arm
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+
+    - name: Install dependencies
+      run: ./renpy-build/install-deps.sh
+
+    - name: Cache SDKs
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+        key: sdks
+
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-ios-${{ github.ref_type == 'tag' && 'release' || github.ref_name }}
+        restore-keys: ccache-ios-
+
+    - name: Configure ccache
+      run: |
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+        ccache --zero-stats
+
+    - name: Cache iOS sysroot
+      uses: actions/cache@v4
+      with:
+        path: |
+          renpy-build/tmp/cross.ios-arm64
+          renpy-build/tmp/cross.ios-sim-arm64
+          renpy-build/tmp/cross.ios-sim-x86_64
+        key: ios-sysroot-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Install 1Password CLI
+      uses: 1password/install-cli-action@v1
+
+    - name: Download iOS SDKs from 1Password
+      run: |
+        mkdir -p renpy-build/tars
+        op read "op://renpy/iPhoneOS26.5.sdk.tar/iPhoneOS26.5.sdk.tar.gz" --out-file renpy-build/tars/iPhoneOS26.5.sdk.tar.gz
+        op read "op://renpy/iPhoneSimulator26.5.sdk.tar/iPhoneSimulator26.5.sdk.tar.gz" --out-file renpy-build/tars/iPhoneSimulator26.5.sdk.tar.gz
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Normalize iOS SDK tarballs
+      run: |
+        set -euo pipefail
+
+        normalize_sdk() {
+          local source_tarball="$1"
+          local output_tarball="$2"
+          local expected_dir="$3"
+          local workdir
+          local sdk_dir
+
+          workdir="$(mktemp -d)"
+          tar -xzf "$source_tarball" -C "$workdir"
+
+          sdk_dir="$(find "$workdir" -mindepth 1 -maxdepth 1 -type d -name '*.sdk' | head -n 1)"
+
+          if [ -z "$sdk_dir" ]; then
+            echo "No SDK directory found in $source_tarball" >&2
+            exit 1
+          fi
+
+          if [ "$(basename "$sdk_dir")" != "$expected_dir" ]; then
+            mv "$sdk_dir" "$workdir/$expected_dir"
+          fi
+
+          tar -czf "$output_tarball" -C "$workdir" "$expected_dir"
+          rm -rf "$workdir"
+        }
+
+        normalize_sdk \
+          renpy-build/tars/iPhoneOS26.5.sdk.tar.gz \
+          renpy-build/tars/iPhoneOS.sdk.tar.gz \
+          iPhoneOS.sdk
+
+        normalize_sdk \
+          renpy-build/tars/iPhoneSimulator26.5.sdk.tar.gz \
+          renpy-build/tars/iPhoneSimulator.sdk.tar.gz \
+          iPhoneSimulator.sdk
+
+    - name: Download Cubism SDK
+      run: |
+        if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+          curl -fL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+            https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+        fi
+
+    - name: Prepare build environment
+      working-directory: renpy-build
+      run: |
+        git config --global --add safe.directory '*'
+        ./prepare.sh
+
+    - name: Build iOS
+      working-directory: renpy-build
+      run: ./build.sh --platforms ios
+
+    - name: Package artifacts
+      run: tar -czvf renios.tar.gz -C renpy-build/renpy renios
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: renios
+        path: renios.tar.gz
+        retention-days: 1
+
+  # ============================================================================
+  # Create Release
+  # ============================================================================
+  release:
+    name: Create Release
+    runs-on: ubuntu-26.04
+    needs: [info, tests, linux-x86, linux-arm, windows, web, android, macos, ios]
+    permissions:
+      contents: write
+
+    env:
+      VERSION: ${{ needs.info.outputs.version }}
+      CHANNEL: ${{ needs.info.outputs.channel }}
+      NIGHTLY_FLAG: ${{ needs.info.outputs.channel == 'Nightly' && '--nightly' || '' }}
+
+    # All channels share one file on the update server.
+    concurrency:
+      group: publish
+      queue: max
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v4
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+        fetch-depth: 100  # Need commit history for version generation (YYMMDDCC)
+
+    - name: Download all artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+
+    - name: Restore lib directories
+      run: |
+        mkdir -p renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-linux-x86_64/lib-linux-x86_64.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-linux-aarch64/lib-linux-aarch64.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-windows-x86_64/lib-windows-x86_64.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-mac-universal/lib-mac-universal.tar.gz -C renpy-build/renpy/lib
+        # Restore shared Python lib (contains sitecustomize.pyc with renpy_build_official)
+        tar -xzvf artifacts/lib-python/lib-python.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/web/web.tar.gz -C renpy-build/renpy
+        tar -xzvf artifacts/rapt/rapt.tar.gz -C renpy-build/renpy
+        tar -xzvf artifacts/renios/renios.tar.gz -C renpy-build/renpy
+
+    - name: Create symlinks and restore build artifacts
+      working-directory: renpy-build/renpy
+      run: |
+        # Extract launcher scripts generated by build
+        tar -xzvf ../../artifacts/launcher-scripts/launcher-scripts.tar.gz
+        # Copy 7z.sfx for Windows self-extracting installer
+        cp ../../artifacts/7z-sfx/7z.sfx 7z.sfx
+
+    - name: Install 1Password CLI
+      uses: 1password/install-cli-action@v1
+
+    - name: Download signing keys from 1Password
+      run: |
+        # ECDSA private key for signing updates (update.pem)
+        op read "op://renpy/update.pem/update.pem" --out-file renpy-build/renpy/update.pem
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Generate public update keys
+      working-directory: renpy-build/renpy
+      run: |
+        ./lib/py3-linux-x86_64/python -c "
+        import renpy.ecsign
+        with open('update.pem', 'rb') as f:
+            signing_key = renpy.ecsign.SigningKey.from_pem(f.read())
+        with open('public_key.pem', 'wb') as f:
+            f.write(signing_key.verifying_key.to_pem())
+        "
+
+    - name: Generate version
+      working-directory: renpy-build/renpy
+      run: |
+        ./lib/py3-linux-x86_64/python -m renpy.versions $NIGHTLY_FLAG
+        grep -Fx "version = '$VERSION'" renpy/vc_version.py
+
+    - name: Generate style data
+      working-directory: renpy-build/renpy
+      run: ./lib/py3-linux-x86_64/python scripts/generate_styles.py
+
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v6
+
+    - name: Build documentation
+      working-directory: renpy-build/renpy
+      run: |
+        uv sync --no-install-project
+        mkdir -p sphinx/source/inc
+        (cd sphinx && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ../renpy.sh .)
+        rm -Rf doc/_images doc/_static
+        (cd sphinx && RENPY_NO_FIGURES=1 ../.venv/bin/sphinx-build -E -a source ../doc)
+        rm -Rf doc/_static/fonts
+        (cd sphinx && ../.venv/bin/python checks.py)
+
+    - name: Create SDK distribution
+      working-directory: renpy-build/renpy
+      run: ./lib/py3-linux-x86_64/python distribute.py --nosign $NIGHTLY_FLAG
+
+    - name: Clean up signing keys
+      if: always()
+      run: rm -f renpy-build/renpy/update.pem
+
+    - name: Load update server credentials
+      if: needs.info.outputs.channel != ''
+      run: |
+        umask 077
+        mkdir -p ~/.ssh
+
+        HOST=$(op read "op://renpy/okapy_deploy/host")
+        DEPLOY_PATH=$(op read "op://renpy/okapy_deploy/path")
+        op read "op://renpy/okapy_deploy/private_key" > ~/.ssh/deploy_key
+
+        echo "::add-mask::$HOST"
+        echo "::add-mask::$DEPLOY_PATH"
+        echo "DEPLOY_PATH=$DEPLOY_PATH" >> "$GITHUB_ENV"
+
+        # Without a stored key, the server's identity isn't checked.
+        if HOST_KEY=$(op read "op://renpy/okapy_deploy/host_key"); then
+          echo "update-server $HOST_KEY" > ~/.ssh/update_server_key
+          CHECK_HOST_KEY=yes
+        else
+          echo "::warning::The update server isn't verified. Add its host_key to okapy_deploy in 1Password."
+          CHECK_HOST_KEY=accept-new
+        fi
+
+        cat > ~/.ssh/config <<EOF
+        Host update-server
+          HostName $HOST
+          HostKeyAlias update-server
+          User okapy-deploy
+          IdentityFile ~/.ssh/deploy_key
+          IdentitiesOnly yes
+          UserKnownHostsFile ~/.ssh/update_server_key
+          StrictHostKeyChecking $CHECK_HOST_KEY
+          ConnectTimeout 30
+        EOF
+
+        ssh update-server true
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Upload release
+      if: needs.info.outputs.channel != ''
+      working-directory: renpy-build/renpy
+      run: |
+        case "$CHANNEL" in
+          Nightly)
+            RELEASE_TAG=nightly
+
+            # The first nightly has no previous release to delete.
+            gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
+            git push --delete origin "$RELEASE_TAG" 2>/dev/null || true
+
+            gh release create "$RELEASE_TAG" --title "Oka'Py Nightly Build" --notes "Automated build from commit $GITHUB_SHA" --prerelease --target "$GITHUB_SHA"
+            ;;
+
+          Release)
+            RELEASE_TAG=$GITHUB_REF_NAME
+            gh release create "$RELEASE_TAG" --verify-tag --title "Oka'Py $VERSION" --notes "Oka'Py release"
+            ;;
+
+          Version)
+            RELEASE_TAG=$GITHUB_REF_NAME
+            gh release create "$RELEASE_TAG" --verify-tag --title "Oka'Py $VERSION" --notes "Oka'Py for Ren'Py ${VERSION%.*}" --latest=false
+            ;;
+        esac
+
+        # Upload all archive files
+        gh release upload "$RELEASE_TAG" dl/*/*.zip dl/*/*.tar.bz2 dl/*/*.7z.exe
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Determine update metadata
+      if: needs.info.outputs.channel != ''
+      id: deploy_info
+      run: |
+        VERSION_DIR=$(ls renpy-build/renpy/dl/)
+        DEPLOY_URL="https://okapy-updates.akiba.at"
+
+        if [[ "$CHANNEL" == "Nightly" ]]; then
+          DEPLOY_DIR="nightly"
+        else
+          DEPLOY_DIR="$VERSION_DIR"
+        fi
+
+        # Parse version into array for split_version
+        IFS='.' read -ra VERSION_PARTS <<< "${VERSION%%+*}"
+        SPLIT_VERSION="[${VERSION_PARTS[0]:-0}, ${VERSION_PARTS[1]:-0}, ${VERSION_PARTS[2]:-0}, ${VERSION_PARTS[3]:-0}]"
+
+        # Get timestamp and pretty version
+        TIMESTAMP=$(date +%s)
+        PRETTY_VERSION="Oka'Py $VERSION"
+
+        # Set description based on channel
+        if [[ "$CHANNEL" == "Release" ]]; then
+          DESCRIPTION="The latest stable release of Oka'Py."
+        else
+          DESCRIPTION="The latest nightly build with newest features."
+        fi
+
+        {
+          echo "version_dir=$VERSION_DIR"
+          echo "deploy_dir=$DEPLOY_DIR"
+          echo "split_version=$SPLIT_VERSION"
+          echo "url=${DEPLOY_URL}/${DEPLOY_DIR}/updates.json"
+          echo "timestamp=$TIMESTAMP"
+          echo "pretty_version=$PRETTY_VERSION"
+          echo "description=$DESCRIPTION"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Deploy files to update server
+      if: needs.info.outputs.channel != ''
+      run: |
+        rsync -avz --delete "renpy-build/renpy/dl/$VERSION_DIR/" "update-server:$DEPLOY_PATH/$DEPLOY_DIR/"
+      env:
+        VERSION_DIR: ${{ steps.deploy_info.outputs.version_dir }}
+        DEPLOY_DIR: ${{ steps.deploy_info.outputs.deploy_dir }}
+
+    # Older versions aren't offered as updates.
+    - name: Update update server channels
+      if: needs.info.outputs.channel == 'Release' || needs.info.outputs.channel == 'Nightly'
+      run: |
+        # Update channels.json
+        CHANNELS_FILE=$(mktemp)
+
+        # Only a missing file counts as an empty list.
+        ssh update-server \
+          "if [ -e ${DEPLOY_PATH}/channels.json ]; then cat ${DEPLOY_PATH}/channels.json; else echo '{\"releases\":[]}'; fi" > "$CHANNELS_FILE"
+
+        # Update the channel entry using jq
+        UPDATED=$(jq --arg channel "$CHANNEL" \
+                     --arg version "$VERSION" \
+                     --argjson split_version "$SPLIT_VERSION" \
+                     --arg url "$URL" \
+                     --argjson timestamp "$TIMESTAMP" \
+                     --arg pretty_version "$PRETTY_VERSION" \
+                     --arg description "$DESCRIPTION" \
+          '.releases = [.releases[] | select(.channel != $channel)] + [{
+            "channel": $channel,
+            "version": $version,
+            "split_version": $split_version,
+            "url": $url,
+            "timestamp": $timestamp,
+            "pretty_version": $pretty_version,
+            "description": $description
+          }] | .releases |= sort_by(if .channel == "Release" then 0 else 1 end)' \
+          "$CHANNELS_FILE")
+
+        echo "$UPDATED" > "$CHANNELS_FILE"
+
+        chmod 644 "$CHANNELS_FILE"
+
+        # Renamed into place so clients never read a partial file.
+        scp "$CHANNELS_FILE" "update-server:${DEPLOY_PATH}/channels.json.new"
+        ssh update-server \
+          "mv ${DEPLOY_PATH}/channels.json.new ${DEPLOY_PATH}/channels.json"
+      env:
+        SPLIT_VERSION: ${{ steps.deploy_info.outputs.split_version }}
+        URL: ${{ steps.deploy_info.outputs.url }}
+        TIMESTAMP: ${{ steps.deploy_info.outputs.timestamp }}
+        PRETTY_VERSION: ${{ steps.deploy_info.outputs.pretty_version }}
+        DESCRIPTION: ${{ steps.deploy_info.outputs.description }}
+
+    - name: Clean up deploy key
+      if: always()
+      run: rm -f ~/.ssh/deploy_key

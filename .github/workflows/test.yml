@@ -1,0 +1,51 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - development
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-26.04
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v4
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y \
+          build-essential \
+          libassimp-dev \
+          libavcodec-dev \
+          libavformat-dev \
+          libfreetype-dev \
+          libfribidi-dev \
+          libharfbuzz-dev \
+          libpng-dev \
+          libsdl3-dev \
+          libsdl3-image-dev \
+          libswresample-dev \
+          libswscale-dev \
+          pkg-config
+
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v6
+
+    - name: Build modules
+      run: |
+        uv sync
+        uv run setup.py build_ext --inplace -j "$(nproc)"
+
+    # The deselected test needs a GPU.
+    - name: Run tests
+      run: |
+        uv run pytest -q --deselect testcases/pytests/test_pygame_display.py::test_gl_has_current_context

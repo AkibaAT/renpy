@@ -20,6 +20,7 @@
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import collections
+import os
 import pathlib
 import site
 import socket
@@ -218,6 +219,7 @@ def get_git_version(nightly: bool = False) -> VersionDict:
             raise Exception("Current git repository is not Ren'Py repository.")
 
         branch = get_output(["git", "branch", "--show-current"])
+        release_tag = get_output(["git", "tag", "--list", "--points-at", "HEAD", "v*"])
         dirty = is_git_dirty()
         commits = get_output(["git", "log", "-99", "--pretty=%cd", "--date=format:%y%m%d"])
 
@@ -230,16 +232,20 @@ def get_git_version(nightly: bool = False) -> VersionDict:
 
         traceback.print_exc()
         branch = "unknown"
+        release_tag = ""
         dirty = False
         commit = 0
 
     if branch in branch_to_version:
         version_obj = branch_to_version[branch]
+    elif branch == "release" or branch.startswith("okapy/") or (not branch and release_tag):
+        # These start from a fix version.
+        version_obj = branch_to_version["fix"]
     else:
         version_obj = branch_to_version["main"]
 
     semver = (*version_obj.semver, commit)
-    official = socket.gethostname() == "eileen"
+    official = socket.gethostname() == "eileen" or os.environ.get("OKAPY_OFFICIAL_BUILD") == "true"
 
     return VersionDict(
         semver=semver,
