@@ -31,8 +31,6 @@ init python:
     ANDROID_NO_BUNDLE = 6
     ANDROID_OK = 7
 
-    JDK_REQUIREMENT = 42
-
     NO_RAPT_TEXT = _("To build Android packages, please download RAPT, unzip it, and place it into the Ren'Py directory. Then restart the Ren'Py launcher.")
     NO_SDK_TEXT = _("RAPT has been installed, but you'll need to install the Android SDK before you can build Android packages. Choose Install SDK to do this.")
     NO_KEY_TEXT = _("RAPT has been installed, but a key hasn't been configured. Please generate new keys, or copy android.keystore and bundle.keystore to the base directory.")
@@ -97,8 +95,6 @@ init python:
 
         rapt.plat.renpy = True
         rapt.plat.translate = __
-
-        JDK_REQUIREMENT = rapt.plat.jdk_requirement
 
     else:
         rapt = None
