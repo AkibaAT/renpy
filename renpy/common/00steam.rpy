@@ -1049,7 +1049,9 @@ init -1499 python in achievement:
             if steamapi.SteamUtils().IsSteamInBigPictureMode():
                 config.variants.insert(0, "steam_big_picture")
 
-            if steamapi.SteamUtils().IsSteamRunningOnSteamDeck():
+            hardware = steamapi.SteamUtils().IsRunningOnSteamHardware()
+
+            if hardware.value == steamapi.k_ESteamHardwareTypeSteamDeck.value:
                 config.variants.insert(0, "steam_deck")
 
                 if "large" in config.variants:
