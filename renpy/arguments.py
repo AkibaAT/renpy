@@ -256,7 +256,12 @@ def run():
         help="If present, Ren'Py will log information regarding the contents of the image cache.",
     )
 
+    ap.add_argument("--http-port", type=int, metavar="PORT", help="Starts the HTTP API on this port.")
+
     args = renpy.game.args = ap.parse_args()
+
+    if args.http_port is not None:
+        renpy.testing.get_testing_interface().start_http_server(port=args.http_port)
 
     if args.warp and not renpy.session.get("_warped", False):
         renpy.session["_warped"] = True
