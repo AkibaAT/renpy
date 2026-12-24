@@ -95,6 +95,9 @@ def _build():
         setup_filename="Setup.tfd",
     )
 
+    # renpy.debugger
+    cython("renpy.debugger.frames")
+
     # renpy.audio
     cython(
         "renpy.audio.renpysound",

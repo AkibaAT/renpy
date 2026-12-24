@@ -187,6 +187,7 @@ init -1500 python in build:
         ("memory.txt", None),
 
         ("tmp/", None),
+        ("recordings/", None),
         ("game/saves/", None),
         ("game/bytecode.rpyb", None),
 
