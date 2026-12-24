@@ -130,8 +130,8 @@ translate spanish strings:
     new "mikey (ATP Projects)"
 
     # screens.rpy:595
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\nHecho con {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\nHecho con {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
 
     # screens.rpy:597
     old "[renpy.license!t]"

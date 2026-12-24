@@ -133,8 +133,8 @@
     new "mikey (ATP Projects)"
 
     # game/screens.rpy:594
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\nLavet med {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\nLavet med {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
 
     # game/screens.rpy:596
     old "[renpy.license!t]"

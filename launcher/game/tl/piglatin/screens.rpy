@@ -230,8 +230,8 @@ translate piglatin strings:
     new "## uigay.aboutay isay usuallyay etsay inay optionsay.pyray."
 
     # gui/game/screens.rpy:568
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "Ademay ithway {a=https://www.renpy.org/}Enray'Ypay{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "Ademay ithway {a=[renpy.website]}Enray'Ypay{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # gui/game/screens.rpy:579
     old "## Load and Save screens"

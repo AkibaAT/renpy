@@ -230,8 +230,8 @@ translate persian strings:
     new "## gui.about ma'mulan dar options.rpy tanzim mišavad."
 
     # gui/game/screens.rpy:565
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "ساخته شده با {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "ساخته شده با {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # gui/game/screens.rpy:576
     old "## Load and Save screens"

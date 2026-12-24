@@ -206,8 +206,8 @@ translate indonesian strings:
     new "## gui.about biasanya di set di options.rpy."
 
     # screens.rpy:567
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "Dibuat Dengan {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "Dibuat Dengan {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # screens.rpy:570
     old "## This is redefined in options.rpy to add text to the about screen."

@@ -74,8 +74,8 @@ translate schinese strings:
     new "版本 [config.version!t]\n"
 
     # game/screens.rpy:572
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "由{a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]制作。\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "由{a=[renpy.website]}Ren'Py{/a} [renpy.version_display]制作。\n\n[renpy.license!t]"
 
     # game/screens.rpy:612
     old "Page {}"

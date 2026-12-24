@@ -230,8 +230,8 @@ translate ukrainian strings:
     new "## Значення \"gui.about\" зазвичай задається у файлі options.rpy."
 
     # gui/game/screens.rpy:568
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "Зроблено з {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "Зроблено з {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # gui/game/screens.rpy:579
     old "## Load and Save screens"

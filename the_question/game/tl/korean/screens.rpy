@@ -129,8 +129,8 @@
     new "mikey (ATP Projects)"
 
     # screens.rpy:595
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\n{a=https://www.renpy.org/}렌파이{/a} [renpy.version_only]로 창작됐습니다."
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\n{a=[renpy.website]}렌파이{/a} [renpy.version_display]로 창작됐습니다."
 
     # screens.rpy:597
     old "[renpy.license!t]"

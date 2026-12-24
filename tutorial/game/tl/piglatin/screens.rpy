@@ -74,8 +74,8 @@ translate piglatin strings:
     new "Ersionvay [config.version!t]\n"
 
     # game/screens.rpy:567
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "Ademay ithway {a=https://www.renpy.org/}Enray'Ypay{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "Ademay ithway {a=[renpy.website]}Enray'Ypay{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # game/screens.rpy:605
     old "Page {}"

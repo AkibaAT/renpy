@@ -257,9 +257,9 @@ translate portuguese strings:
     new "## gui.about é normalmente definido em options.rpy."
 
     # gui/game/screens.rpy:562
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
     # Automatic translation.
-    new "Feito com {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only] .\n\n[renpy.license!t]"
+    new "Feito com {a=[renpy.website]}Ren'Py{/a} [renpy.version_display] .\n\n[renpy.license!t]"
 
     # gui/game/screens.rpy:573
     old "## Load and Save screens"

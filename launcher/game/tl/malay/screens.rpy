@@ -233,8 +233,8 @@
     new "## gui.about selalunya ditetapkan di options.rpy."
 
     # screens.rpy:564
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "Dibuat menggunakan {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "Dibuat menggunakan {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # screens.rpy:567
     old "## This is redefined in options.rpy to add text to the about screen."

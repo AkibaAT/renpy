@@ -66,8 +66,8 @@ translate italian strings:
     new "mikey (ATP Projects)"
 
     # game/screens.rpy:594
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\nCreato con {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\nCreato con {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
 
     # game/screens.rpy:596
     old "[renpy.license!t]"
@@ -280,8 +280,8 @@ translate italian strings:
     new "## gui.about viene di solito impostato in options.rpy."
 
     # screens.rpy:567
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "Creato con {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "Creato con {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
 
     # screens.rpy:570
     old "## This is redefined in options.rpy to add text to the about screen."

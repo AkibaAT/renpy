@@ -229,8 +229,8 @@
     new "## gui.about 通常在 options.rpy 中设置。"
 
     # gui/game/screens.rpy:562
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "引擎：{a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "引擎：{a=[renpy.website]}Ren'Py{/a} [renpy.version_display]\n\n[renpy.license!t]"
 
     # gui/game/screens.rpy:573
     old "## Load and Save screens"

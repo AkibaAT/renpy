@@ -134,8 +134,8 @@ translate ukrainian strings:
     new "mikey (ATP проєкти)"
 
     # game/screens.rpy:594
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\nСтворено за допомогою {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\nСтворено за допомогою {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
 
     # game/screens.rpy:596
     old "[renpy.license!t]"

@@ -217,8 +217,8 @@
     new "## gui.about 의 내용은 보통 options.rpy에 있습니다."
 
     # screens.rpy:564
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "{a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only] 으로 만들어진 게임.\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "{a=[renpy.website]}Ren'Py{/a} [renpy.version_display] 으로 만들어진 게임.\n\n[renpy.license!t]"
 
     # screens.rpy:577
     old "## This is redefined in options.rpy to add text to the about screen."

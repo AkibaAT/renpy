@@ -130,8 +130,8 @@ translate tchinese strings:
     new "mikey (ATP Projects)"
 
     # screens.rpy:595
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\n使用 {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only] 製作"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\n使用 {a=[renpy.website]}Ren'Py{/a} [renpy.version_display] 製作"
 
     # screens.rpy:597
     old "[renpy.license!t]"

@@ -73,8 +73,8 @@
     new "[config.version!t]\n"
 
     # screens.rpy:570
-    old "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]"
-    new "{a=https://www.renpy.org/}렌파이{/a} [renpy.version_only]로 창작됐습니다.\n\n[renpy.license!t]"
+    old "Made with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display].\n\n[renpy.license!t]"
+    new "{a=[renpy.website]}렌파이{/a} [renpy.version_display]로 창작됐습니다.\n\n[renpy.license!t]"
 
     # screens.rpy:610
     old "Page {}"

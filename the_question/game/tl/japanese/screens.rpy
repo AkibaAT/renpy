@@ -130,8 +130,8 @@ translate japanese strings:
     new "mikey (ATP Projects)"
 
     # game/screens.rpy:597
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
 
     # game/screens.rpy:599
     old "[renpy.license!t]"

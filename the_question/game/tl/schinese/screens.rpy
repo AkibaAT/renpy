@@ -130,8 +130,8 @@ translate schinese strings:
     new "mikey (ATP Projects)"
 
     # screens.rpy:597
-    old "\nMade with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
-    new "\n引擎：{a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only]"
+    old "\nMade with {a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
+    new "\n引擎：{a=[renpy.website]}Ren'Py{/a} [renpy.version_display]"
 
     # screens.rpy:599
     old "[renpy.license!t]"
