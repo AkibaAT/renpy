@@ -238,7 +238,7 @@ def get_git_version(nightly: bool = False) -> VersionDict:
 
     if branch in branch_to_version:
         version_obj = branch_to_version[branch]
-    elif branch == "release" or branch.startswith("okapy/") or (not branch and release_tag):
+    elif branch.startswith("okapy/") or (not branch and release_tag):
         # These start from a fix version.
         version_obj = branch_to_version["fix"]
     else:

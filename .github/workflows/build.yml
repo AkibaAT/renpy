@@ -11,8 +11,7 @@ on:
         default: false
   push:
     branches:
-      - release
-      - 'okapy/*'  # One branch for each older Ren'Py version
+      - 'okapy/*'  # One branch for each Ren'Py version
     tags:
       - 'v*'  # Only tags are published as releases
 
@@ -66,12 +65,17 @@ jobs:
 
             if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
               fail "Tag $GITHUB_REF_NAME contains Ren'Py $VERSION."
-            elif git merge-base --is-ancestor HEAD origin/release; then
+            elif ! git merge-base --is-ancestor HEAD "origin/okapy/$SEMVER"; then
+              fail "Tag $GITHUB_REF_NAME isn't on okapy/$SEMVER."
+            fi
+
+            # Only the newest version is offered as an update.
+            NEWEST=$(git for-each-ref --sort=-version:refname --count=1 --format='%(refname:lstrip=3)' 'refs/remotes/origin/okapy/[0-9]*')
+
+            if [[ "$NEWEST" == "okapy/$SEMVER" ]]; then
               CHANNEL=Release
-            elif git merge-base --is-ancestor HEAD "origin/okapy/$SEMVER"; then
-              CHANNEL=Version
             else
-              fail "Tag $GITHUB_REF_NAME isn't on release or okapy/$SEMVER."
+              CHANNEL=Version
             fi
             ;;
 
@@ -81,10 +85,6 @@ jobs:
             if [[ "$GITHUB_REF_NAME" != "okapy/$SEMVER" ]]; then
               fail "Branch $GITHUB_REF_NAME contains Ren'Py $VERSION."
             fi
-            ;;
-
-          refs/heads/release)
-            RENPY_BUILD_REF=$GITHUB_REF
             ;;
 
           *)

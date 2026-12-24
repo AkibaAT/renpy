@@ -80,7 +80,6 @@ def test_get_release_version(monkeypatch, version, branch, nightly, expected):
     [
         ("development", "", "main"),
         ("fix", "", "fix"),
-        ("release", "", "fix"),
         ("okapy/8.6.2", "", "fix"),
         ("", "v8.6.3.26122401", "fix"),
         ("", "", "main"),
