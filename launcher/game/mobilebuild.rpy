@@ -167,7 +167,7 @@ init -1 python:
             except Exception:
                 pass
 
-        def call(self, cmd, cancel=False, use_path=False, yes=False):
+        def call(self, cmd, cancel=False, yes=False, env=None):
 
             renpy.not_infinite_loop(30)
 
@@ -195,7 +195,7 @@ init -1 python:
                 kwargs = { }
 
                 try:
-                    self.process = subprocess.Popen(cmd, cwd=RAPT_PATH, stdout=f, stderr=f, stdin=subprocess.PIPE, startupinfo=startupinfo, **kwargs)
+                    self.process = subprocess.Popen(cmd, cwd=RAPT_PATH, stdout=f, stderr=f, stdin=subprocess.PIPE, startupinfo=startupinfo, env=env, **kwargs)
                     # avoid SIGTTIN caused by e.g. gradle doing empty read on terminal stdin
                     if not yes:
                         self.process.stdin.close()
@@ -240,14 +240,22 @@ init -1 python:
                     return True
 
         def download(self, url, dest):
+            d = Downloader(url, dest)
+
+            def check():
+                return False if d.failure else d.check()
+
             try:
-                d = Downloader(url, dest)
                 cancel_action = [ d.cancel, Jump(self.platform) ]
                 interface.processing(self.info_msg, show_screen=True, cancel=cancel_action, bar_value=DownloaderValue(d))
-                ui.timer(.1, action=d.check, repeat=True)
+                ui.timer(.1, action=check, repeat=True)
                 ui.interact()
             finally:
                 interface.hide_screen()
+
+            if d.failure:
+                self.log(d.failure)
+                self.fail(_("The download failed. Please check your internet connection and free disk space, then try again."), edit=False)
 
         def background(self, f):
             try:

@@ -125,8 +125,7 @@ stores.
 
 Building an Android application consists of four steps:
 
-1. Download and install the Java Development Kit
-   and Android USB Drivers (scroll down for links).
+1. Set up your Android device for development.
 
 2. Use the launcher to install the Android SDK.
 
@@ -142,28 +141,10 @@ game's configuration or when configuring a new game entirely; you'll run step
 4 most often, whenever you need to make a new build of your game.
 
 
-Step 1: Installing the Dependencies
------------------------------------
+Step 1: Set up your Android Device
+----------------------------------
 
-There are three things you may need to manually download and install
-before you can build packages:
-
-**Java Development Kit.**
-The Java Development Kit (JDK) contains several tools that are used by
-RAPT, including the tools used to generate keys and sign
-packages. It can be downloaded from:
-
-    https://adoptopenjdk.net/releases.html
-    https://adoptium.net/temurin/releases/?version=21
-
-You'll need version 21 of the JDK.
-
-Please note that the developer-focused JDK is different from the
-user-focused JRE, and you'll need the JDK to create Android packages.
-
-
-**Android Device.**
-You'll also want to set your device up for development. You'll want to enable
+To install packages on your device from the launcher, you'll need to enable
 developer mode on your device, and set up your computer for Android development.
 Instructions on how to set up your computer can be found at:
 
@@ -180,7 +161,8 @@ Step 2: Set up the Android SDK and Development Environment
 The next step is to set up the Android SDK and the rest of your
 development environment. This step will:
 
-* Check that the JDK is installed properly.
+* Download and install the Java Development Kit (JDK) that RAPT uses (unless
+  you choose to use an existing JDK instead).
 * Install the Android SDK.
 * Use the Android SDK to install the appropriate development
   packages.
@@ -189,10 +171,41 @@ This step requires Internet access.
 
 To perform this step, choose "Install SDK" from the
 Android screen in the Ren'Py Launcher. RAPT will report on what it's
-doing. It will also prompt you to accept the licenses.
+doing. Before downloading a JDK, RAPT will ask whether to download Eclipse
+Temurin JDK 21 into the ``rapt/Jdk`` directory or use your system JDK instead.
+It will also prompt you to accept the Android SDK licenses.
+
+**Using a System or Shared JDK**
+
+By default, RAPT downloads its own copy of Eclipse Temurin JDK 21 into
+``rapt/Jdk`` and ignores any other version of Java on your computer. If you
+prefer to use your system Java installation or share one JDK across multiple
+Ren'Py installations, you can opt out in any of the following ways (in order
+of precedence):
+
+* **Environment variable:** Set ``RAPT_JDK`` to ``system`` (to use
+  ``JAVA_HOME`` or ``PATH``), ``bundled`` (to use RAPT's downloaded JDK
+  without prompting), or the path to an already-installed JDK directory.
+* **Per-installation file:** Create a file named ``rapt/jdk.txt`` (mirroring
+  ``rapt/sdk.txt``) containing a single line with ``system``, ``bundled``, or
+  the path to an already-installed JDK directory (including another Ren'Py
+  install's ``rapt/Jdk`` directory or a macOS ``.jdk`` bundle).
+* **Launcher UI:** Choose the **JDK** option on the Android screen in the
+  Ren'Py Launcher (or pick "Use System JDK" when prompted during "Install
+  SDK"). This preference is stored in the launcher's persistent data and
+  shared across your Ren'Py installations.
+
+When using a system or custom JDK, it must be a full JDK (not a JRE) between
+**JDK 21 and JDK 25** (older versions are not supported by Ren'Py, and newer
+versions are not supported by the bundled version of Gradle). Compatible JDKs
+can be downloaded from:
+
+    https://adoptium.net/
+
+**Sharing the Android SDK**
 
 If you don't want to download the SDK each time, you can create a file
-named sdk.txt containing a single line that is the path to the
+named ``rapt/sdk.txt`` containing a single line that is the path to the
 already-installed SDK.
 
 Step 3: Generate keys

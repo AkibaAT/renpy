@@ -20,6 +20,7 @@
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 default persistent.android_bundle = False
+default persistent.android_jdk = None
 
 init python:
     ANDROID_NO_RAPT = 0
@@ -31,10 +32,9 @@ init python:
     ANDROID_NO_BUNDLE = 6
     ANDROID_OK = 7
 
-    JDK_REQUIREMENT = 42
-
     NO_RAPT_TEXT = _("To build Android packages, please download RAPT, unzip it, and place it into the Ren'Py directory. Then restart the Ren'Py launcher.")
-    NO_SDK_TEXT = _("RAPT has been installed, but you'll need to install the Android SDK before you can build Android packages. Choose Install SDK to do this.")
+    NO_SDK_TEXT = _("RAPT has been installed, but you'll need to install the JDK and Android SDK before you can build Android packages. Choose \"Install SDK\" to download them, or configure \"JDK\" to use an existing Java installation.")
+    NO_SDK_EXISTING_JDK_TEXT = _("RAPT has been installed, but you'll need to install the Android SDK before you can build Android packages. Choose \"Install SDK\" to do this.")
     NO_KEY_TEXT = _("RAPT has been installed, but a key hasn't been configured. Please generate new keys, or copy android.keystore and bundle.keystore to the base directory.")
     NO_CONFIG_TEXT = _("The current project has not been configured. Use \"Configure\" to configure it before building.")
     NO_BUNDLE_TEXT = _("Please select if you want a Play Bundle (for Google Play), or a Universal APK (for sideloading and other app stores).")
@@ -44,7 +44,8 @@ init python:
     TABLET_TEXT = _("Attempts to emulate an Android tablet.\n\nTouch input is emulated through the mouse, but only when the button is held down. Escape is mapped to the menu button, and PageUp is mapped to the back button.")
     OUYA_TEXT = _("Attempts to emulate a television-based Android console.\n\nController input is mapped to the arrow keys, Enter is mapped to the select button, Escape is mapped to the menu button, and PageUp is mapped to the back button.")
 
-    INSTALL_SDK_TEXT = _("Downloads and installs the Android SDK and supporting packages.")
+    INSTALL_SDK_TEXT = _("Downloads and installs the Java Development Kit (JDK) into RAPT, along with the Android SDK and supporting packages.")
+    INSTALL_SDK_EXISTING_JDK_TEXT = _("Verifies your configured JDK, then downloads and installs the Android SDK and supporting packages.")
     GENERATE_KEYS_TEXT = _("Generates the keys required to sign the package.")
     CONFIGURE_TEXT = _("Configures the package name, version, and other information about this project.")
     BUILD_TEXT = _("Builds the Android package.")
@@ -98,10 +99,77 @@ init python:
         rapt.plat.renpy = True
         rapt.plat.translate = __
 
-        JDK_REQUIREMENT = rapt.plat.jdk_requirement
-
     else:
         rapt = None
+
+
+    def _escape_renpy_text(s):
+        return s.replace("[", "[[").replace("{", "{{")
+
+
+    def sync_android_jdk():
+        if rapt is not None:
+            rapt.plat.configure_jdk(persistent.android_jdk)
+
+
+    def set_android_jdk_choice(value):
+        persistent.android_jdk = None if value in (None, "bundled") else value
+        sync_android_jdk()
+
+
+    if rapt is not None:
+        rapt.plat.on_jdk_choice = set_android_jdk_choice
+        sync_android_jdk()
+
+
+    def android_install_sdk_text():
+        if rapt is None or rapt.plat.jdk_mode == "bundled":
+            return INSTALL_SDK_TEXT
+        return INSTALL_SDK_EXISTING_JDK_TEXT
+
+
+    def android_jdk_button_label():
+        if rapt is None:
+            return _("JDK")
+        if rapt.plat.jdk_mode == "bundled":
+            return _("JDK: Downloaded by RAPT")
+        if rapt.plat.jdk_mode == "system":
+            return _("JDK: System")
+        return _("JDK: Custom")
+
+
+    def android_jdk_tooltip():
+        if rapt is None:
+            return _("Configures which Java Development Kit RAPT uses.")
+
+        if rapt.plat.jdk_mode == "bundled":
+            if os.path.exists(rapt.plat.java):
+                rv = __(
+                    "Uses Eclipse Temurin JDK {} installed in RAPT. Choose to switch to your system JDK or share a JDK directory between Ren'Py installations."
+                ).format(rapt.plat.jdk_version)
+            else:
+                rv = __(
+                    "Downloads Eclipse Temurin JDK {} into RAPT when installing the SDK or building. Choose to opt out and use your system JDK or share a JDK directory between Ren'Py installations."
+                ).format(rapt.plat.jdk_version)
+        elif rapt.plat.jdk_mode == "system":
+            rv = __(
+                "Uses your system Java Development Kit (JAVA_HOME or PATH; JDK {} to {}). Choose to switch back to RAPT's downloaded JDK or select a custom JDK directory."
+            ).format(rapt.plat.jdk_min_version, rapt.plat.jdk_max_version)
+        else:
+            rv = __(
+                "Uses the JDK at {} (JDK {} to {}). Choose to change the JDK directory or switch to RAPT's downloaded JDK."
+            ).format(_escape_renpy_text(rapt.plat.java_home), rapt.plat.jdk_min_version, rapt.plat.jdk_max_version)
+
+        if rapt.plat.jdk_source == "env":
+            rv += "\n\n" + __("Currently overridden by the RAPT_JDK environment variable ({}).").format(
+                _escape_renpy_text(rapt.plat.jdk_raw_value)
+            )
+        elif rapt.plat.jdk_source == "file":
+            rv += "\n\n" + __("Currently overridden by rapt/jdk.txt ({}).").format(
+                _escape_renpy_text(rapt.plat.jdk_raw_value)
+            )
+
+        return rv
 
 
     def AndroidState():
@@ -111,6 +179,7 @@ init python:
 
         if RAPT_PATH is None:
             return ANDROID_NO_RAPT
+        sync_android_jdk()
         if not os.path.exists(rapt.plat.adb):
             return ANDROID_NO_SDK
         if not rapt.keys.keys_exist(project.current.path):
@@ -134,7 +203,9 @@ init python:
         if state == ANDROID_NO_RAPT:
             return NO_RAPT_TEXT
         if state == ANDROID_NO_SDK:
-            return NO_SDK_TEXT
+            if rapt is None or rapt.plat.jdk_mode == "bundled":
+                return NO_SDK_TEXT
+            return NO_SDK_EXISTING_JDK_TEXT
         if state == ANDROID_NO_KEY:
             return NO_KEY_TEXT
         if state == ANDROID_NO_CONFIG:
@@ -281,6 +352,7 @@ init python:
 
 
         with interface.nolinks():
+            sync_android_jdk()
             rapt.build.build(
                 rapt_interface,
                 dist,
@@ -386,7 +458,7 @@ screen android:
                             has vbox
                             textbutton _("Install SDK"):
                                 action AndroidIfState(state, ANDROID_NO_SDK, Jump("android_installsdk"))
-                                hovered tt.Action(INSTALL_SDK_TEXT)
+                                hovered tt.Action(android_install_sdk_text())
 
                             textbutton _("Generate Keys"):
                                 action AndroidIfState(state, ANDROID_NO_KEY, Jump("android_keys"))
@@ -449,6 +521,10 @@ screen android:
 
                             has vbox
 
+                            textbutton android_jdk_button_label():
+                                action AndroidIfState(state, ANDROID_NO_SDK, Jump("android_jdk"))
+                                hovered tt.Action(android_jdk_tooltip())
+
                             textbutton _("Logcat"):
                                 action AndroidIfState(state, ANDROID_NO_KEY, Jump("logcat"))
                                 hovered tt.Action(LOGCAT_TEXT)
@@ -504,7 +580,107 @@ label android_installsdk:
 
     python:
         with interface.nolinks():
+            sync_android_jdk()
             rapt.install_sdk.install_sdk(MobileInterface("android"))
+
+    jump android
+
+
+label android_jdk:
+
+    python hide:
+        sync_android_jdk()
+
+        min_v = rapt.plat.jdk_min_version
+        max_v = rapt.plat.jdk_max_version
+
+        if persistent.android_jdk in (None, "bundled"):
+            selected = "bundled"
+        elif persistent.android_jdk == "system":
+            selected = "system"
+        else:
+            selected = "custom"
+
+        prompt = __(
+            "Choose which Java Development Kit (JDK {} to {}) RAPT should use to build Android packages.\n\n"
+            "This preference is shared across your Ren'Py installations. You can also override it per installation with rapt/jdk.txt or the RAPT_JDK environment variable."
+        ).format(min_v, max_v)
+
+        if selected == "custom":
+            prompt += "\n\n" + __("Current custom JDK: {}").format(_escape_renpy_text(persistent.android_jdk))
+
+        if rapt.plat.jdk_source == "env":
+            prompt += "\n\n" + __("Note: The RAPT_JDK environment variable ({}) currently overrides this preference.").format(
+                _escape_renpy_text(rapt.plat.jdk_raw_value)
+            )
+        elif rapt.plat.jdk_source == "file":
+            prompt += "\n\n" + __("Note: rapt/jdk.txt ({}) currently overrides this preference.").format(
+                _escape_renpy_text(rapt.plat.jdk_raw_value)
+            )
+
+        choices = [
+            ("bundled", _("Download Eclipse Temurin JDK into RAPT (Recommended)")),
+            ("system", _("Use System JDK (JAVA_HOME or PATH)")),
+            ("custom", _("Use a Shared or Custom JDK Directory...")),
+        ]
+
+        rv = interface.choice(prompt, choices, selected, cancel=Jump("android"))
+
+        if rv == "bundled":
+            persistent.android_jdk = None
+            sync_android_jdk()
+        elif rv == "system":
+            persistent.android_jdk = "system"
+            sync_android_jdk()
+        elif rv == "custom":
+            default_path = persistent.android_jdk if (selected == "custom" and os.path.isdir(persistent.android_jdk)) else os.path.expanduser("~")
+
+            try:
+                import renpy.tfd as _tfd
+            except ImportError:
+                _tfd = None
+
+            if _tfd:
+                chosen = _tfd.selectFolderDialog(__("Select JDK Directory"), default_path)
+            else:
+                chosen = interface.input(
+                    _("JDK Directory"),
+                    __("Enter the path to an existing JDK ({} to {}) directory.").format(min_v, max_v),
+                    default=persistent.android_jdk if selected == "custom" else "",
+                    sanitize=False,
+                    cancel=Jump("android"),
+                )
+
+            if chosen:
+                chosen = chosen.strip()
+
+            if chosen:
+                resolved = rapt.plat.normalize_java_home(chosen)
+
+                if not os.path.isdir(resolved):
+                    interface.error(_("The selected directory does not exist."), label="android")
+
+                javac_name = "javac.exe" if rapt.plat.windows else "javac"
+                if not os.path.isfile(os.path.join(resolved, "bin", javac_name)):
+                    interface.error(
+                        _("The selected directory does not appear to contain a Java Development Kit (bin/javac was not found)."),
+                        label="android",
+                    )
+
+                old_setting = persistent.android_jdk
+                raw_chosen = os.path.expanduser(chosen)
+                new_setting = os.path.abspath(raw_chosen) if os.path.isabs(raw_chosen) else resolved
+                rapt.plat.configure_jdk(new_setting)
+
+                if rapt.plat.jdk_source == "launcher":
+                    try:
+                        rapt.install_sdk.check_java(MobileInterface("android", edit=False))
+                    except BaseException:
+                        rapt.plat.configure_jdk(old_setting)
+                        raise
+
+                persistent.android_jdk = new_setting
+                sync_android_jdk()
 
     jump android
 
@@ -512,6 +688,7 @@ label android_installsdk:
 label android_keys:
 
     python:
+        sync_android_jdk()
         rapt.keys.generate_keys(MobileInterface("android"), project.current.path)
 
     jump android
