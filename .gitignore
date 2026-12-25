@@ -21,6 +21,7 @@ ehthumbs_vista.db
 uv.lock
 
 # Editor/tool files.
+.idea/
 *~
 *.bak
 .gdb_history

@@ -21,6 +21,8 @@
 
 """Tests for building and reading Ren'Py version numbers."""
 
+import pathlib
+
 import pytest
 
 import renpy.versions
@@ -71,3 +73,33 @@ def test_get_release_version(monkeypatch, version, branch, nightly, expected):
     )
 
     assert renpy.versions.get_release_version() == expected
+
+
+@pytest.mark.parametrize(
+    ("branch", "tags", "expected"),
+    [
+        ("development", "", "main"),
+        ("fix", "", "fix"),
+        ("okapy/8.6.2", "", "fix"),
+        ("", "v8.6.3.26122401", "fix"),
+        ("", "", "main"),
+        ("development", "v8.6.3.26122401", "main"),
+    ],
+)
+def test_git_version_source(monkeypatch, branch, tags, expected):
+    """
+    Release tags have the version of the fix branch.
+    """
+
+    versions = renpy.versions
+    outputs = {
+        "rev-parse": str(pathlib.Path(versions.__file__).parent.parent),
+        "branch": branch,
+        "tag": tags,
+        "status": "",
+        "log": "261224\n261224\n261223",
+    }
+
+    monkeypatch.setattr(versions.subprocess, "check_output", lambda args, **kwargs: outputs[args[1]])
+
+    assert versions.get_git_version()["semver"] == (*versions.branch_to_version[expected].semver, 26122402)

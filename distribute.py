@@ -191,7 +191,6 @@ def verify_distribution(destination, version, full_version, fast=False, sign=Fal
             "updates.ecdsa",
             "updates.mldsa",
             "updates.json",
-            "updates.json.sig",
         ])
 
     for fn in expected:
@@ -446,16 +445,6 @@ def main():
 
     print()
     subprocess.check_call(cmd)
-
-    # Sign the update.
-    if not args.fast:
-        subprocess.check_call([
-            "uv",
-            "run",
-            "scripts/sign_update.py",
-            "/home/tom/ab/keys/renpy_private.pem",
-            os.path.join(destination, "updates.json"),
-        ])
 
     # Write 7z.exe.
     sdk = "renpy-{}-sdk".format(args.version)
