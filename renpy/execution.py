@@ -523,6 +523,9 @@ class Context(renpy.object.Object):
             renpy.test.testexecution.exception_handler(e)
             return
 
+        for callback in renpy.config.uncaught_exception_callbacks:
+            callback(e)
+
         te = renpy.error.report_exception(e, editor=False)
 
         try:
@@ -716,6 +719,10 @@ class Context(renpy.object.Object):
                     self.next_node = None
 
                     renpy.plog(2, "    before execute {} ({}:{})", type_node_name, node.filename, node.linenumber)
+
+                    # Debugger hook - call pre-statement callbacks
+                    for callback in renpy.config.pre_statement_callbacks:
+                        callback(node)
 
                     node.execute()
 
