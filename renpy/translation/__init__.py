@@ -614,7 +614,12 @@ def translate_string(s, language=Default):  # type (str, str|renpy.object.Sentin
         language = renpy.game.preferences.language
 
     stl = renpy.game.script.translator.strings[language]
-    return stl.translate(s)
+    rv = stl.translate(s)
+
+    if renpy.edition and s == getattr(renpy, "license", None):
+        return f"Built with {{a={renpy.website}}}{renpy.edition} Edition{{/a}} (an unofficial fork of Ren'Py).\n\n{rv}"
+
+    return rv
 
 
 def write_updated_strings():
