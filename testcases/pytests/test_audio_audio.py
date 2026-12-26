@@ -25,6 +25,8 @@ Tests for Channel: parsing partial-playback audio specs such as ``<loop 1.0>musi
 suspend_device and resume_device, which close and reopen the audio device around the mobile background.
 """
 
+import types
+
 import pytest
 
 import renpy.audio.audio
@@ -121,3 +123,87 @@ def test_device_functions_need_working_sound(mocker, pcm_ok):
 
     assert suspend.called == pcm_ok
     assert resume.called == pcm_ok
+
+
+@pytest.fixture
+def device(mocker):
+    """Records how the audio device is opened and closed."""
+
+    audio = renpy.audio.audio
+    sound = mocker.patch.object(audio, "renpysound")
+
+    mocker.patch.object(renpy, "session", {})
+    mocker.patch.object(audio, "periodic_thread_main")
+    mocker.patch.object(renpy.game, "preferences", types.SimpleNamespace(volumes={}, mute={}))
+    mocker.patch.object(renpy.config, "sound", True)
+    mocker.patch.dict("os.environ")
+
+    for name in ("RENPY_DISABLE_SOUND", "RENPY_SOUND_BUFSIZE"):
+        audio.os.environ.pop(name, None)
+
+    for name in ("pcm_ok", "mix_ok", "device", "periodic_thread", "periodic_thread_quit"):
+        mocker.patch.object(audio, name, getattr(audio, name, None), create=True)
+
+    channel = types.SimpleNamespace(_number=0, mixer="music", free_number=mocker.Mock(), fadeout=mocker.Mock())
+    channel.dequeue = channel.unpause = channel.periodic = mocker.Mock()
+    mocker.patch.object(audio, "all_channels", [channel])
+
+    audio.init()
+    assert audio.pcm_ok
+    sound.reset_mock()
+    return sound
+
+
+def test_the_device_stays_open_over_a_reload(device):
+    """Closing it waits for sound that's still playing."""
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    device.quit.assert_not_called()
+    audio.all_channels[0].free_number.assert_called_once()
+
+    audio.init()
+    device.init.assert_not_called()
+    assert audio.pcm_ok
+
+    audio.quit()
+    device.quit.assert_called_once()
+
+
+def test_a_kept_device_is_opened_again_with_new_settings(device, mocker):
+    """The settings are only used when the device is opened."""
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    mocker.patch.object(renpy.config, "sound_sample_rate", 12345)
+    audio.init()
+
+    device.quit.assert_called_once()
+    assert device.init.call_args.args[0] == 12345
+
+
+def test_a_kept_device_closes_when_sound_is_disabled(device, mocker):
+    """Nothing else would close it."""
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    mocker.patch.object(renpy.config, "sound", False)
+    audio.init()
+
+    device.quit.assert_called_once()
+    assert not audio.pcm_ok
+
+
+def test_quitting_while_loading_closes_a_kept_device(device):
+    """The script can have errors."""
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    audio.quit()
+
+    assert device.quit.called
+    assert "_audio_device" not in renpy.session

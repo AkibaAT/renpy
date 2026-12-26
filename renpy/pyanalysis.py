@@ -287,7 +287,7 @@ def import_from(from_module_name, in_module_name, *names):
             from_fullname_dot = f"{from_fullname}."
             prefix_size = len(from_fullname_dot)
 
-            for subname in tuple(filter(lambda c: c.startswith(from_fullname_dot), constants)):
+            for subname in [i for i in constants if i.startswith(from_fullname_dot)]:
                 imported_subname = f"{imported_fullname}.{subname[prefix_size:]}"
 
                 if subname in pure_functions:
@@ -878,6 +878,15 @@ class CompilerCache(object):
         # The version of this object.
         self.version = 2
 
+    def clear(self):
+        """
+        Empties the cache.
+        """
+
+        self.ast_eval_cache.clear()
+        self.ast_exec_cache.clear()
+        self.updated = False
+
     def ast_eval_literal(self, expr):
         """
         Compiles an expression into an AST.
@@ -972,5 +981,7 @@ def save_cache():
 
         with open(renpy.loader.get_path(CACHE_FILENAME), "wb") as f:
             f.write(data)
+
+        ccache.updated = False
     except Exception:
         pass

@@ -451,6 +451,7 @@ def test_warp_lands_on_first_statement_of_line(mocker, warp_context):
     mocker.patch.object(renpy.exports, "block_rollback")
     mocker.patch.object(warp, "reconstruct")
     mocker.patch.object(warp, "warp_spec", "warp.rpy:5")
+    mocker.patch.object(renpy.livereload.catchup, "record_warp")
     warp_context.goto_label = mocker.Mock()
     warp_context.come_from = mocker.Mock()
 
@@ -458,3 +459,36 @@ def test_warp_lands_on_first_statement_of_line(mocker, warp_context):
         warp.warp()
 
     warp_context.goto_label.assert_called_once_with(translate.name)
+
+
+def make_chain(mocker, *names):
+    """
+    Links a node for each name, and returns the nodes.
+    """
+
+    nodes = [ast.Pass(("game/warp.rpy", i)) for i, _name in enumerate(names, 1)]
+
+    for node, name, after in zip(nodes, names, [*nodes[1:], None]):
+        node.name = name
+        node.next = after
+
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(namemap=dict(zip(names, nodes))))
+    return nodes
+
+
+def test_mended_path_includes_added_statements(mocker):
+    """
+    A path gains the statements added between its own.
+    """
+
+    a, b, c, d, target = make_chain(mocker, "a", "b", "c", "d", "target")
+    assert warp.mend_path([a, d], target, {"b", "c"}) == [a, b, c, d]
+
+
+def test_path_through_other_statements_is_not_mended(mocker):
+    """
+    Only added statements can join a path.
+    """
+
+    a, _b, c, target = make_chain(mocker, "a", "b", "c", "target")
+    assert warp.mend_path([a, c], target, set()) is None

@@ -79,6 +79,8 @@ def reload_script():
     if renpy.store._in_replay:
         return
 
+    renpy.livereload.images.decode_shown()
+
     s = renpy.exports.get_screen("menu")
 
     session = renpy.session
@@ -143,6 +145,9 @@ def set_autoreload(autoreload):
     automatically reloaded after file changes. Autoreload will not be
     fully enabled until the game is reloaded with :func:`renpy.reload_script`.
     """
+
+    if not autoreload:
+        renpy.livereload.finish()
 
     renpy.autoreload = autoreload
 

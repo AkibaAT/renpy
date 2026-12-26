@@ -256,6 +256,10 @@ name_blacklist = {
     "renpy.python.store_dicts",
     "renpy.python.store_modules",
     "renpy.python.compile_cache",
+    "renpy.pyanalysis.ccache",
+    "renpy.pyanalysis.new_ccache",
+    "renpy.sl2.slast.ccache",
+    "renpy.sl2.slast.compiled_exprs",
     "renpy.text.text.VERT_FORWARD",
     "renpy.text.text.VERT_REVERSE",
     "renpy.savelocation.scan_thread_condition",
@@ -263,6 +267,7 @@ name_blacklist = {
     "renpy.savelocation.persistent_writes",
     "renpy.savetoken.keys_lock",
     "renpy.character.TAG_RE",
+    "renpy.display.behavior.event_checks",
     "renpy.display.im.cache",
     "renpy.display.im.thread_local",
     "renpy.display.render.main_thread",
@@ -276,6 +281,7 @@ name_blacklist = {
     "renpy.persistent.MP_instances",
     "renpy.exports.sdl_dll",
     "renpy.sl2.slast.serial",
+    "renpy.rollback.serial",
     "renpy.gl2.assimp.loader",
     "renpy.gl2.assimp.loader_lock",
     "renpy.gl2.canvas.__pyx_unpickle_Enum",
@@ -368,23 +374,28 @@ class Backup:
     def restore(self):
         """
         Restores the modules to a state similar to the state of the modules
-        when the backup was created.
+        when the backup was created. Returns the values that were replaced.
         """
 
+        replaced = []
+
         if not self.names:
-            return
+            return replaced
 
         # Remove new variables from the module.
         for mod, names in self.names.items():
             modvars = mod.__dict__
             for name in set(modvars.keys()) - names:
-                del modvars[name]
+                replaced.append(modvars.pop(name))
 
         objects = pickle.loads(self.objects_pickle)
 
         for k, v in self.variables.items():
             mod, field = k
+            replaced.append(mod.__dict__.get(field))
             setattr(mod, field, objects[v])
+
+        return replaced
 
 
 # A backup of the Ren'Py modules after initial import.
@@ -459,6 +470,16 @@ def import_all():
     import renpy.mldsakey
     import renpy.execution
     import renpy.lexer
+    import renpy.livereload
+    import renpy.livereload.catchup
+    import renpy.livereload.compiled
+    import renpy.livereload.definitions
+    import renpy.livereload.edit
+    import renpy.livereload.images
+    import renpy.livereload.removal
+    import renpy.livereload.screens
+    import renpy.livereload.scripts
+    import renpy.livereload.watch
     import renpy.loadsave
     import renpy.savelocation
     import renpy.savetoken
@@ -679,10 +700,14 @@ def reload_all():
     returned.
     """
 
+    import gc
+
     import renpy
 
+    live = renpy.livereload.active()
+
     # Quit audio.
-    renpy.audio.audio.quit()
+    renpy.audio.audio.quit(keep_device=live)
 
     # Release the TTS backend.
     renpy.display.tts.quit()
@@ -696,8 +721,15 @@ def reload_all():
     # Shut down the importer.
     renpy.importer.quit_importer()
 
+    # Collections resume once the game is shown.
+    if live:
+        gc.disable()
+
     # Free memory.
     renpy.exports.free_memory()
+
+    # The next collection frees the script being replaced.
+    gc.unfreeze()
 
     # Reset cooperative tasks.
     renpy.asynctask.reset()
@@ -716,7 +748,14 @@ def reload_all():
         renpy.display.draw.quit()  # type: ignore
         renpy.display.draw = None
 
-    renpy.python.compile_cache.reload()
+    renpy.livereload.before_reload()
+
+    # The code in kept scripts isn't compiled again.
+    if not live:
+        renpy.python.compile_cache.reload()
+        renpy.pyanalysis.ccache.clear()
+        renpy.pyanalysis.new_ccache.clear()
+        renpy.sl2.slast.compiled_exprs.clear()
 
     reload_modules = renpy.config.reload_modules
 
@@ -734,7 +773,13 @@ def reload_all():
             del sys.modules[i]
 
     # Restore the state of all modules from backup.
-    backup.restore()
+    replaced = backup.restore()
+
+    # These are freed once the game is shown.
+    if live:
+        session[renpy.livereload.REPLACED] = replaced
+
+    del replaced
 
     renpy.display.im.reset_module()
 
@@ -772,6 +817,7 @@ if typing.TYPE_CHECKING:
     from . import cslots as cslots
     from . import curry as curry
     from . import debug as debug
+    from . import debugger as debugger
     from . import defaultstore as defaultstore
     from . import display as display
     from . import dump as dump
@@ -788,6 +834,7 @@ if typing.TYPE_CHECKING:
     from . import lexer as lexer
     from . import lexersupport as lexersupport
     from . import lint as lint
+    from . import livereload as livereload
     from . import loader as loader
     from . import loadsave as loadsave
     from . import log as log
@@ -806,6 +853,7 @@ if typing.TYPE_CHECKING:
     from . import pydict as pydict
     from . import pygame as pygame
     from . import python as python
+    from . import remote as remote
     from . import revertable as revertable
     from . import rollback as rollback
     from . import savelocation as savelocation

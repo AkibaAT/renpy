@@ -100,3 +100,14 @@ def audio():
             harness.native.SDL_ResetHint(hint)
         else:
             harness.native.SDL_SetHint(hint, original)
+
+
+@pytest.fixture
+def load_script(mocker, tmp_path):
+    """
+    Loads a script from disk into a windowless LiveScript.
+    """
+
+    from .livereload_harness import make_loader
+
+    yield from make_loader(mocker, tmp_path)

@@ -864,7 +864,9 @@ def free_memory():
     renpy.display.interface.kill_surfaces()
     renpy.text.font.free_memory()
 
-    gc.collect(2)
+    # Live reload collects garbage once the game is shown.
+    if gc.isenabled() or not renpy.livereload.active():
+        gc.collect(2)
 
     if gc.garbage:
         del gc.garbage[:]

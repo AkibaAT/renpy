@@ -93,6 +93,58 @@ def collapse_stmts(stmts: list[renpy.ast.Node]) -> list[renpy.ast.Node]:
     return rv
 
 
+# Loading these statements only creates a store.
+STORE_CREATORS = (renpy.ast.Python, renpy.ast.Transform, renpy.ast.Default)
+
+
+class LoadedStatements:
+    """
+    The statements in a file, and those Script handles specially.
+    """
+
+    def __init__(self, stmts: list[renpy.ast.Node]):
+        Node = renpy.ast.Node
+
+        self.stmts = stmts
+        self.all_stmts = all_stmts = collapse_stmts(stmts)
+
+        self.testcases = [i for i in all_stmts if isinstance(i, renpy.ast.Testcase)]
+        self.rpy = [i for i in all_stmts if isinstance(i, renpy.ast.RPY)]
+        self.translated = [i for i in all_stmts if i.translation_relevant]
+        self.analyzed = [i for i in all_stmts if getattr(i, "atl", None) is not None]
+
+        self.has_translations = any(getattr(i, "language", None) is not None for i in self.translated)
+
+        types = {type(i) for i in all_stmts}
+        early = {i for i in types if i.early_execute is not Node.early_execute}.difference(STORE_CREATORS)
+        init = {i for i in types if i.get_init is not Node.get_init}
+
+        # The first statement in each store creates it.
+        first = {i.store: i for i in reversed(all_stmts) if type(i) in STORE_CREATORS}
+
+        self.early = [i for i in all_stmts if type(i) in early or (type(i) in STORE_CREATORS and first[i.store] is i)]
+
+        self.init = [i for i in all_stmts if type(i) in init]
+
+        # True if these are from a renamed .rpyc file.
+        self.renamed = False
+
+    def index_names(self):
+        """
+        Maps names to statements, in source order.
+        """
+
+        named = self.all_stmts
+
+        # Testcases are not part of the script.
+        if self.testcases:
+            named = [i for i in named if not isinstance(i, renpy.ast.Testcase)]
+
+        self.named = named
+        self.names = {i: i for i in named}
+        self.labels = [i for i in named if isinstance(i.name, str)]
+
+
 class Script:
     """
     This class represents a Ren'Py script, which is parsed out of a
@@ -140,6 +192,13 @@ class Script:
             self.key = None
 
         self.namemap = {}
+
+        # Maps the elided filename of a script to its statements.
+        self.file_stmts: dict[str, list[renpy.ast.Node]] = {}
+
+        # The source each script was loaded from, by path.
+        self.sources: dict[str, bytes] = {}
+
         self.all_stmts = []
         self.all_pycode = []
 
@@ -150,6 +209,9 @@ class Script:
         self.need_compress = []
 
         self.record_pycode = True
+
+        # True if files are kept for a reload.
+        self.keep_scripts = renpy.livereload.scripts.wanted()
 
         self.translator = renpy.translation.ScriptTranslator()
 
@@ -618,30 +680,32 @@ class Script:
         in initcode after transformation.
         """
 
-        if not stmts:
-            return stmts
+        if stmts:
+            self.load_statements(stmts, initcode, check_names, filename, expressions)
+
+        return stmts
+
+    def load_statements(
+        self,
+        stmts: list[renpy.ast.Node],
+        initcode: list,
+        check_names=True,
+        filename=None,
+        expressions: renpy.parser.ExpressionsList | None = None,
+    ) -> LoadedStatements:
+        """
+        Documented in finish_load, but returns what add_statements takes.
+        """
 
         # Chain together the statements in the file.
         renpy.ast.chain_block(stmts, None)
 
-        # All of the statements found in file, regardless of nesting
-        # depth.
+        loaded = LoadedStatements(stmts)
 
-        all_stmts = collapse_stmts(stmts)
-
-        for i in all_stmts:
-            if isinstance(i, renpy.ast.RPY):
-                a, b = i.rest
-                if a == "python":
-                    if b == "3":
-                        b = "division"
-                    if b in __future__.all_feature_names:
-                        renpy.python.file_compiler_flags[i.filename] |= getattr(__future__, b).compiler_flag
-                    else:
-                        raise Exception(f"Unknown __future__: {b!r}.")
+        self.set_compiler_flags(loaded)
 
         # Take the translations.
-        self.translator.take_translates(all_stmts)
+        self.translator.take_translates(loaded.translated)
 
         # Fix the filename for a renamed .rpyc file.
         if filename is not None:
@@ -649,84 +713,115 @@ class Script:
             if filename[-1] == "c":
                 filename = filename[:-1]
 
-            if not all_stmts[0].filename.lower().endswith(filename.lower()):
+            if not stmts[0].filename.lower().endswith(filename.lower()):
                 filename += "c"
+                loaded.renamed = True
 
-                for i in all_stmts:
+                for i in loaded.all_stmts:
                     old_name = i.name
                     i.filename = filename
                     i.name = old_name
 
-        def check_name(node):
-            if not check_names:
-                return
-
-            if renpy.mobile:
-                return
-
-            bad_name = None
-            bad_node = None
-            old_node = None
-
-            name = node.name
-
-            if name in self.namemap:
-                bad_name = name
-                bad_node = node
-                old_node = self.namemap[name]
-
-                if not isinstance(bad_name, str):
-                    raise ScriptError(
-                        f"Name {bad_name!r} is defined twice, at {old_node.filename}:{old_node.linenumber} and {bad_node.filename}:{bad_node.linenumber}."
-                    )
-
-                else:
-                    if renpy.config.allow_duplicate_labels:
-                        return
-
-                    import linecache
-
-                    message = 'The label {} is defined twice, at File "{}", line {}:\n{}and File "{}", line {}:\n{}'
-                    self.duplicate_labels.append(
-                        message.format(
-                            bad_name,
-                            old_node.filename,
-                            old_node.linenumber,
-                            linecache.getline(old_node.filename, old_node.linenumber),
-                            bad_node.filename,
-                            bad_node.linenumber,
-                            linecache.getline(bad_node.filename, bad_node.linenumber),
-                        )
-                    )
-
         self.update_bytecode(expressions)
 
-        for node in all_stmts:
-            if isinstance(node, renpy.ast.Testcase):
-                # Handle testcases specially, as they are not part of the script.
-                renpy.test.testexecution.register_testcase(node.test)
+        loaded.index_names()
+        self.add_statements(loaded, initcode, check_names)
 
-            else:
-                check_name(node)
+        self.need_compress.extend(loaded.all_stmts)
 
-                # Add the name to the namemap. This uses the node as both key and value, as the node is equal to and
-                # hashes as its name. all_stmts is in source order, so this keeps the namemap in source order, which
-                # warp relies on.
-                self.namemap[node] = node
+        return loaded
 
+    def set_compiler_flags(self, loaded: LoadedStatements):
+        """
+        Handles the rpy statements in a file.
+        """
+
+        for i in loaded.rpy:
+            a, b = i.rest
+            if a == "python":
+                if b == "3":
+                    b = "division"
+                if b in __future__.all_feature_names:
+                    renpy.python.file_compiler_flags[i.filename] |= getattr(__future__, b).compiler_flag
+                else:
+                    raise Exception(f"Unknown __future__: {b!r}.")
+
+    def add_statements(self, loaded: LoadedStatements, initcode: list, check_names=True):
+        """
+        Adds the statements in a file to the script.
+        """
+
+        for i in loaded.testcases:
+            renpy.test.testexecution.register_testcase(i.test)
+
+        self.add_names(loaded, check_names and not renpy.mobile)
+
+        for node in loaded.early:
+            node.early_execute()
+
+        for node in loaded.init:
             # Add any init nodes to self.initcode.
             if (priority := node.get_init()) is not None:
                 initcode.append((priority, node))
 
-            node.early_execute()
-
         if self.all_stmts is not None:
-            self.all_stmts.extend(all_stmts)
+            self.all_stmts.extend(loaded.all_stmts)
 
-        self.need_analysis.extend(all_stmts)
-        self.need_compress.extend(all_stmts)
+        self.need_analysis.extend(loaded.analyzed)
 
-        return stmts
+    def add_names(self, loaded: LoadedStatements, check: bool):
+        """
+        Adds a file's statements to the namemap, in source order.
+        """
+
+        names = loaded.names
+
+        if check and (len(names) != len(loaded.named) or any(i.name in self.namemap for i in loaded.labels)):
+            for node in loaded.named:
+                if (old_node := self.namemap.get(node)) is not None:
+                    self.report_duplicate(old_node, node)
+
+                self.namemap[node] = node
+
+            return
+
+        count = len(self.namemap) + len(names)
+        self.namemap.update(names)
+
+        if check and len(self.namemap) != count:
+            for old_node, node in self.namemap.items():
+                if old_node is not node:
+                    self.report_duplicate(old_node, node)
+
+    def report_duplicate(self, old_node: renpy.ast.Node, bad_node: renpy.ast.Node):
+        """
+        Reports that two statements have the same name.
+        """
+
+        bad_name = bad_node.name
+
+        if not isinstance(bad_name, str):
+            raise ScriptError(
+                f"Name {bad_name!r} is defined twice, at {old_node.filename}:{old_node.linenumber} and {bad_node.filename}:{bad_node.linenumber}."
+            )
+
+        if renpy.config.allow_duplicate_labels:
+            return
+
+        import linecache
+
+        message = 'The label {} is defined twice, at File "{}", line {}:\n{}and File "{}", line {}:\n{}'
+        self.duplicate_labels.append(
+            message.format(
+                bad_name,
+                old_node.filename,
+                old_node.linenumber,
+                linecache.getline(old_node.filename, old_node.linenumber),
+                bad_node.filename,
+                bad_node.linenumber,
+                linecache.getline(bad_node.filename, bad_node.linenumber),
+            )
+        )
 
     def write_rpyc_header(self, f):
         """
@@ -803,15 +898,56 @@ class Script:
 
         return zlib.decompress(data)
 
-    def static_transforms(self, stmts):
+    def static_transforms(self, stmts, replaced=()):
         """
         This performs transformations on the script that can be performed
         statically. When possible, these transforms are stored in slot 2
         of the rpyc file.
+
+        `replaced`
+            Statements in the running script that `stmts` replace.
         """
 
         # Generate translate nodes.
-        renpy.translation.restructure(stmts)
+        renpy.translation.restructure(stmts, replaced)
+
+    def rpyc_metadata(self):
+        """
+        What a .rpyc file stores about statements that were parsed.
+        """
+
+        return {
+            "version": script_version,
+            "key": self.key or "unlocked",
+            "deferred_parse_errors": renpy.parser.deferred_parse_errors,
+            "expressions": renpy.parser.parsed_expressions,
+        }
+
+    def write_rpyc(self, rpycfn, data, stmts, digest, replaced=()):
+        """
+        Restructures `stmts`, then writes them to `rpycfn` if it's given.
+        """
+
+        if rpycfn is None:
+            self.static_transforms(stmts, replaced)
+            return
+
+        fn = os.path.basename(rpycfn)
+
+        before_static_transforms = dumps((data, stmts), bad_reduction_name=f"<{fn} rpyc data>")
+        self.static_transforms(stmts, replaced)
+        after_static_transforms = dumps((data, stmts), bad_reduction_name=f"<{fn} transformed rpyc data>")
+
+        try:
+            with open(rpycfn, "wb") as f:
+                self.write_rpyc_header(f)
+                self.write_rpyc_data(f, 1, before_static_transforms)
+                self.write_rpyc_data(f, 2, after_static_transforms)
+                self.write_rpyc_md5(f, digest)
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
 
     def load_file(self, dir, fn):
         # Used to only find the deferred parse errors from this file.
@@ -837,18 +973,19 @@ class Script:
 
                 stmts = renpy.parser.parse(fullfn)
 
-                data = {}
-                data["version"] = script_version
-                data["key"] = self.key or "unlocked"
-                data["deferred_parse_errors"] = renpy.parser.deferred_parse_errors
-                data["expressions"] = renpy.parser.parsed_expressions
+                data = self.rpyc_metadata()
 
                 if stmts is None:
                     return data, []
 
                 used_names = set()
+                mergefns = [oldrpycfn, rpycfn]
 
-                for mergefn in [oldrpycfn, rpycfn]:
+                if renpy.livereload.scripts.was_edited(fullfn):
+                    renpy.livereload.scripts.name_edited(fullfn, stmts)
+                    mergefns = []
+
+                for mergefn in mergefns:
                     self.record_pycode = False
 
                     # See if we have a corresponding .rpyc file. If so, then
@@ -870,35 +1007,14 @@ class Script:
 
                 self.assign_names(stmts, renpy.lexer.elide_filename(fullfn))
 
-                pickle_data_before_static_transforms = dumps(
-                    (data, stmts),
-                    bad_reduction_name=f"<{fn} rpyc data>",
-                )
-
-                self.static_transforms(stmts)
-
-                pickle_data_after_static_transforms = dumps(
-                    (data, stmts),
-                    bad_reduction_name=f"<{fn} transformed rpyc data>",
-                )
-
                 # Parallel testcase projects share the common directory and can parse the same source concurrently.
                 readonly_common = dir == renpy.config.commondir and os.environ.get("RENPY_TEST_READONLY_COMMON") == "1"
-                if not renpy.macapp and not readonly_common:
-                    try:
-                        with open(rpycfn, "wb") as f:
-                            self.write_rpyc_header(f)
-                            self.write_rpyc_data(f, 1, pickle_data_before_static_transforms)
-                            self.write_rpyc_data(f, 2, pickle_data_after_static_transforms)
 
-                            with open(fullfn, "rb") as fullf:
-                                rpydigest = hashlib.md5(fullf.read() + RPYC_MAGIC).digest()
+                with open(fullfn, "rb") as fullf:
+                    rpydigest = hashlib.md5(fullf.read() + RPYC_MAGIC).digest()
 
-                            self.write_rpyc_md5(f, rpydigest)
-                    except Exception:
-                        import traceback
-
-                        traceback.print_exc()
+                self.write_rpyc(None if renpy.macapp or readonly_common else rpycfn, data, stmts, rpydigest)
+                renpy.livereload.scripts.forget_edited(fullfn)
 
                 self.loaded_rpy = True
 
@@ -961,6 +1077,43 @@ class Script:
             renpy.parser.deferred_parse_errors = old_deferred_parse_errors
             renpy.parser.parsed_expressions = []
 
+    def check_key(self, key, fn):
+        """
+        Checks that a file has the script's key.
+        """
+
+        if self.key is None:
+            self.key = key
+        elif self.key != key:
+            raise Exception(
+                f"{fn} does not share a key with at least one .rpyc file. To fix, delete all .rpyc files, or rerun Ren'Py with the --lock option."
+            )
+
+    def add_kept(self, kept, initcode):
+        """
+        Adds a file that was kept from before a reload.
+        """
+
+        for fn in kept.filenames[:-1]:
+            renpy.loader.add_auto(fn)
+
+        for k, v in kept.deferred_parse_errors.items():
+            renpy.parser.deferred_parse_errors[k].extend(v)
+
+        self.backup_list.append((kept.rpyfn, kept.digest))
+        self.check_key(kept.key, kept.rpyfn)
+
+        self.set_compiler_flags(kept.loaded)
+        self.translator.take_translates(kept.loaded.translated)
+        self.add_statements(kept.loaded, initcode)
+
+        self.file_stmts[kept.loaded.stmts[0].filename] = kept.loaded.stmts
+
+        if kept.source is not None:
+            self.sources[kept.rpyfn.replace("\\", "/")] = kept.source
+
+        self.digest.update(kept.digest)
+
     def load_appropriate_file(self, compiled, source_extensions, dir, fn, initcode):
         data = None
         stmts = None
@@ -968,6 +1121,16 @@ class Script:
         source = source_extensions[-1]
 
         renpy.game.exception_info = "While loading the script."
+
+        key = (compiled, dir, fn)
+
+        if (kept := renpy.livereload.scripts.take(key)) is not None:
+            self.add_kept(kept, initcode)
+            return
+
+        filenames = [f"{dir}/{fn}{i}" for i in (*source_extensions, compiled)]
+        source_stamp = renpy.livereload.scripts.stamp(filenames[:-1])
+        source_data = None
 
         # This can only be a .rpyc file, since we're loading it
         # from an archive.
@@ -1006,7 +1169,9 @@ class Script:
                 source, rpyfn = rpyfns[0]
 
                 with open(rpyfn, "rb") as f:
-                    rpydigest = hashlib.md5(f.read() + RPYC_MAGIC).digest()
+                    source_data = f.read()
+
+                rpydigest = hashlib.md5(source_data + RPYC_MAGIC).digest()
             else:
                 source = source_extensions[-1]
                 rpyfn = dir + "/" + fn + source_extensions[-1]
@@ -1026,6 +1191,10 @@ class Script:
             if os.path.exists(rpyfn) and os.path.exists(rpycfn):
                 # Are we forcing a compile?
                 force_compile = renpy.game.args.compile  # type: ignore
+
+                # The .rpyc doesn't have the names of edited statements.
+                if renpy.livereload.scripts.was_edited(rpyfn):
+                    force_compile = True
 
                 # Use the source file here since it'll be loaded if it exists.
                 lastfn = rpyfn
@@ -1070,17 +1239,36 @@ class Script:
         if data is None or stmts is None:
             raise Exception(f"Could not load file {lastfn}.")  # type: ignore
 
-        # Check the key.
-        if self.key is None:
-            self.key = data["key"]
-        elif self.key != data["key"]:
-            raise Exception(
-                f"{fn} does not share a key with at least one .rpyc file. To fix, delete all .rpyc files, or rerun Ren'Py with the --lock option."
-            )
-
-        self.finish_load(stmts, initcode, filename=lastfn, expressions=data.get("expressions"))
-
+        self.check_key(data["key"], fn)
         self.digest.update(digest)  # type: ignore
+
+        if not stmts:
+            return
+
+        loaded = self.load_statements(stmts, initcode, filename=lastfn, expressions=data.get("expressions"))
+        self.file_stmts[stmts[0].filename] = stmts
+
+        if not self.keep_scripts or dir is None:
+            return
+
+        stamp = renpy.livereload.scripts.stamp(filenames)
+
+        # Files can change while they're loaded.
+        if stamp[:-1] != source_stamp:
+            return
+
+        if source_data is not None:
+            self.sources[rpyfn.replace("\\", "/")] = source_data
+
+        if loaded.testcases or loaded.renamed or renpy.parser.parse_errors:
+            return
+
+        try:
+            kept = renpy.livereload.scripts.KeptScript(filenames, stamp, loaded, data, digest, rpyfn, source_data)
+        except Exception as e:
+            renpy.livereload.log("%s will be read again, as it can't be kept: %r", fn, e)
+        else:
+            renpy.livereload.scripts.keep(key, kept)
 
     def update_bytecode(self, expressions: renpy.parser.ExpressionsList | None = None):
         """
@@ -1121,15 +1309,7 @@ class Script:
 
         for i in self.all_pycode:
             try:
-                i.bytecode = renpy.python.py_compile(
-                    i.source,
-                    i.mode,
-                    filename=i.filename,
-                    lineno=i.linenumber,
-                    py=i.py,
-                    hashcode=i.hashcode,
-                    column=i.col_offset,
-                )
+                i.bytecode = i.compile()
 
             except SyntaxError as e:
                 assert e.filename is not None

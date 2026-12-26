@@ -70,6 +70,20 @@ def start(port: int = 5678, wait_for_client: bool = False) -> bool:
     return True
 
 
+def on_edit() -> None:
+    """Follow a script that was edited while running."""
+    from .script_index import forget_index
+
+    forget_index()
+
+    debugger = get_debugger()
+
+    if debugger is not None:
+        import renpy
+
+        renpy.livereload.defer(debugger.move_breakpoints)
+
+
 def stop() -> None:
     """Stop the debugger. Games do this when they quit."""
     session = _get_session()

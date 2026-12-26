@@ -1047,15 +1047,22 @@ def prepare_screens():
     renpy.display.predict.predicting = True
 
     try:
-        if not analyzed:
-            analyze_screens()
+        # Live reload prepares each screen when it's first shown.
+        if renpy.livereload.active():
+            for s in screens.values():
+                if s.ast is not None:
+                    s.ast.unprepare_screen()
 
-        for s in sorted_variants():
-            if s.ast is None:
-                continue
+            renpy.livereload.defer(check_use_cycle)
 
-            s.ast.unprepare_screen()
-            s.ast.prepare_screen()
+        else:
+            if not analyzed:
+                analyze_screens()
+
+            for s in sorted_variants():
+                if s.ast is not None:
+                    s.ast.unprepare_screen()
+                    s.ast.prepare_screen()
 
         # Compile ATL in screens.
         renpy.atl.compile_all()
@@ -1065,9 +1072,29 @@ def prepare_screens():
     finally:
         renpy.display.predict.predicting = old_predicting
 
-    if renpy.config.developer and use_cycle:
+    if use_cycle:
+        report_use_cycle(use_cycle)
+
+
+def check_use_cycle():
+    """
+    Reports screens that use each other.
+    """
+
+    sort_screens()
+
+    if use_cycle:
+        report_use_cycle(use_cycle)
+
+
+def report_use_cycle(names):
+    """
+    Reports that the screens in `names` use each other.
+    """
+
+    if renpy.config.developer:
         raise Exception(
-            "The following screens use each other in a loop: " + ", ".join(use_cycle) + ". This is not allowed."
+            "The following screens use each other in a loop: " + ", ".join(sorted(names)) + ". This is not allowed."
         )
 
 

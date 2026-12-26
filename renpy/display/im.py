@@ -64,6 +64,9 @@ class CacheEntry:
         # The time when this cache entry was last used.
         self.time = 0
 
+        # True once this has been drawn, rather than predicted.
+        self.drawn = False
+
     def size(self) -> int:
         if renpy.config.cache_surfaces:
             multiplier = 2.34  # 1 for the texture, 1 for the surface, .34 for mipmaps.
@@ -254,6 +257,7 @@ class Cache:
 
     @staticmethod
     def _make_render(ce: "CacheEntry") -> "renpy.display.render.Render":
+        ce.drawn = True
         bounds = ce.bounds[:2]
 
         oversample = ce.what.get_oversample() or 0.001
@@ -929,7 +933,10 @@ class Image(ImageBase):
                 force_size = e.size
 
             with filelike as f:
-                surf = renpy.display.pgrender.load_image(f, filename)
+                surf = renpy.livereload.images.take(f)
+
+                if surf is None:
+                    surf = renpy.display.pgrender.load_image(f, filename)
 
             if force_size is not None:
                 # avoid size-related exceptions (e.g. Crop on a smaller placeholder)

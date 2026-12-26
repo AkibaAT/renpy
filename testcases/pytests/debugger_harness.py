@@ -142,7 +142,7 @@ def game(mocker, tmp_path):
     mocker.patch.dict(renpy.python.store_dicts["store"], items=[], _begin_rollback=False)
 
     mocker.patch.object(renpy.game, "script", None)
-    mocker.patch.object(renpy.game, "args", types.SimpleNamespace(compile=False))
+    mocker.patch.object(renpy.game, "args", types.SimpleNamespace(compile=False, command="test"))
     mocker.patch.object(renpy.script.Script, "scan_script_files")
     script = renpy.script.Script()
 

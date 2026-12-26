@@ -211,6 +211,50 @@ class SaveRecord(object):
         self.first_filename = filename
 
 
+def dump_log(mutate_flag=False):
+    """
+    Returns the pickled game state, for load_log.
+
+    `mutate_flag`
+        If true, raises SaveAbort if the state changes meanwhile.
+    """
+
+    if mutate_flag:
+        renpy.revertable.mutate_flag = False
+
+    roots = renpy.game.log.freeze(None)
+
+    if renpy.config.save_dump:
+        dump_paths("save_dump.txt", **{"renpy.game.log": renpy.game.log}, **roots)
+
+    logf = io.BytesIO()
+    try:
+        dump((roots, renpy.game.log), logf)
+    except Exception as e:
+        if mutate_flag:
+            raise
+
+        try:
+            if bad := find_bad_reduction(**{"renpy.game.log": renpy.game.log}, **roots):
+                e.add_note(f"Perhaps bad reduction in {bad}")
+        except Exception:
+            pass
+
+        if renpy.config.failed_save_dump and not renpy.config.save_dump:
+            try:
+                dump_paths("save_dump.txt", **{"renpy.game.log": renpy.game.log}, **roots)
+            except Exception:
+                renpy.display.log.write("While writing save_dump.txt:")
+                renpy.display.log.exception()
+
+        raise
+
+    if mutate_flag and renpy.revertable.mutate_flag:
+        raise SaveAbort()
+
+    return logf.getvalue()
+
+
 def save(slotname, extra_info="", mutate_flag=False, include_screenshot=True, extra_json=None):
     """
     :doc: loadsave
@@ -250,38 +294,11 @@ def save(slotname, extra_info="", mutate_flag=False, include_screenshot=True, ex
     if not mutate_flag:
         renpy.persistent.update()
 
-    if mutate_flag:
-        renpy.revertable.mutate_flag = False
+    # The background thread can't parse scripts.
+    if not mutate_flag:
+        renpy.livereload.compiled.write_files()
 
-    roots = renpy.game.log.freeze(None)
-
-    if renpy.config.save_dump:
-        dump_paths("save_dump.txt", **{"renpy.game.log": renpy.game.log}, **roots)
-
-    logf = io.BytesIO()
-    try:
-        dump((roots, renpy.game.log), logf)
-    except Exception as e:
-        if mutate_flag:
-            raise
-
-        try:
-            if bad := find_bad_reduction(**{"renpy.game.log": renpy.game.log}, **roots):
-                e.add_note(f"Perhaps bad reduction in {bad}")
-        except Exception:
-            pass
-
-        if renpy.config.failed_save_dump and not renpy.config.save_dump:
-            try:
-                dump_paths("save_dump.txt", **{"renpy.game.log": renpy.game.log}, **roots)
-            except Exception:
-                renpy.display.log.write("While writing save_dump.txt:")
-                renpy.display.log.exception()
-
-        raise
-
-    if mutate_flag and renpy.revertable.mutate_flag:
-        raise SaveAbort()
+    log = dump_log(mutate_flag)
 
     if include_screenshot:
         screenshot = renpy.game.interface.get_screenshot()
@@ -304,7 +321,7 @@ def save(slotname, extra_info="", mutate_flag=False, include_screenshot=True, ex
 
     json = json_dumps(json)
 
-    sr = SaveRecord(screenshot, extra_info, json, logf.getvalue())
+    sr = SaveRecord(screenshot, extra_info, json, log)
     location.save(slotname, sr)
 
     location.scan()
@@ -463,6 +480,8 @@ def force_autosave(take_screenshot=False, block=False):
         save(prefix + "1", extra_info=extra_info)
 
         return
+
+    renpy.livereload.compiled.write_files()
 
     autosave_not_running.clear()
 
@@ -726,6 +745,14 @@ def load(filename):
         json = {}
 
     renpy.session["traceback_load"] = "_traceback" in json
+
+    load_log(log_data)
+
+
+def load_log(log_data):
+    """
+    Loads the output of dump_log. This never returns.
+    """
 
     renpy.exports.call_in_new_context("_before_load")
 

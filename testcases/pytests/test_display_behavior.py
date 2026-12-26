@@ -245,3 +245,19 @@ def test_input_passes_on_alt_keydown_without_text(alt_typing):
     ev = pygame.event._make_keyboard_event(pygame.KEYDOWN, SCANCODE_V, pygame.K_v, pygame.KMOD_LALT, text_input=True)
 
     assert inp.event(ev, 0, 0, 0) is None
+
+
+def test_event_checks_are_shared_between_keys(mocker):
+    """The same expression is only compiled once."""
+
+    mocker.patch.object(behavior, "event_checks", {})
+    mocker.patch.dict(renpy.config.keymap, {"one": ["K_a"], "two": ["K_a"]})
+
+    down = behavior.check_event("one", True)
+
+    assert behavior.check_event("two", True) is down
+    assert behavior.check_event("one", False) is not down
+
+    event = SimpleNamespace(type=pygame.KEYDOWN, key=pygame.K_a, mod=0, repeat=False)
+    assert down(event)
+    assert not behavior.check_event("one", False)(event)

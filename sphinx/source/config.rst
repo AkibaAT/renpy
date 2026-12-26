@@ -2690,6 +2690,14 @@ Reload
 
     If False, Ren'Py will reload the game once per press of Shift+R.
 
+.. var:: config.live_reload = True
+
+    If True, changes to scripts are applied to the running game while
+    automatic reloading is enabled, when that's possible. If False, the
+    game is reloaded each time a script changes.
+
+    See :ref:`shift-r-reloading`.
+
 .. var:: config.reload_modules = [ ... ]
 
     A list of strings giving the names of python modules that should be

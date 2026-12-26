@@ -611,6 +611,9 @@ uncaught_exception_callbacks = []
 # A list of file extensions that are blacklisted by autoreload.
 autoreload_blacklist = [".rpyc", ".rpymc", ".rpyb", ".pyc", ".pyo"]
 
+# If True, autoreload applies script edits to the running game.
+live_reload = True
+
 # A list of python modules that should be reloaded when appropriate.
 reload_modules = []
 

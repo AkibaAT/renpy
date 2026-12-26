@@ -195,31 +195,49 @@ def clear_retain_for_node(node):
     bubble.statement_callback(name)
 
 
-def warp():
+def followers(n):
     """
-    Given a filename and line number, this attempts to warp the user
-    to that filename and line number.
+    Yields the statements that can run after a statement.
     """
 
-    global warp_spec
+    if isinstance(n, renpy.ast.Menu):
+        for i in n.items:
+            if i[2] is not None:
+                yield i[2][0]
 
-    spec = warp_spec
-    warp_spec = None
+    if isinstance(n, renpy.ast.Jump):
+        if not n.expression and n.target in renpy.game.script.namemap:
+            yield renpy.game.script.namemap[n.target]
+            return
 
-    if spec is None:
-        return None
+    if isinstance(n, renpy.ast.While):
+        yield n.block[0]
 
-    if ":" not in spec:
-        raise Exception("No : found in warp location.")
+    if isinstance(n, renpy.ast.If):
+        seen_true = False
 
-    filename, line = spec.split(":", 1)
-    line = int(line)
+        for condition, block in n.entries:
+            yield block[0]
 
-    if not renpy.config.developer:
-        raise Exception("Can't warp, developer mode disabled.")
+            if condition == "True":
+                seen_true = True
 
-    if not filename.startswith("game/"):
-        filename = "game/" + filename
+        if seen_true:
+            return
+
+    if isinstance(n, renpy.ast.UserStatement):
+        next = n.get_next()
+    else:
+        next = getattr(n, "next", None)
+
+    if next is not None:
+        yield next
+
+
+def find_path(node):
+    """
+    Returns the statements to run before a statement, in order.
+    """
 
     # First, compute for each statement reachable from a scene statement,
     # one statement that reaches that statement.
@@ -230,9 +248,6 @@ def warp():
 
     # This is called to indicate that next can be executed following node.
     def add(node, next):
-        if next is None:
-            return
-
         if next not in prev:
             prev[next] = node
             return
@@ -262,35 +277,116 @@ def warp():
         if isinstance(n, renpy.ast.Translate) and n.language:
             continue
 
-        if isinstance(n, renpy.ast.Menu):
-            for i in n.items:
-                if i[2] is not None:
-                    add(n, i[2][0])
+        for i in followers(n):
+            add(n, i)
 
-        if isinstance(n, renpy.ast.Jump):
-            if not n.expression and n.target in renpy.game.script.namemap:
-                add(n, renpy.game.script.namemap[n.target])
-                continue
+    # Now, determine a list of nodes to run while getting to this node.
+    run = []
+    n = node
 
-        if isinstance(n, renpy.ast.While):
-            add(n, n.block[0])
+    while True:
+        n = prev.pop(n, None)
+        if n:
+            run.append(n)
+        else:
+            break
 
-        if isinstance(n, renpy.ast.If):
-            seen_true = False
+    run.reverse()
 
-            for condition, block in n.entries:
-                add(n, block[0])
+    return run[-renpy.config.warp_limit :]
 
-                if condition == "True":
-                    seen_true = True
 
-            if seen_true:
-                continue
+def mend_path(path, node, added):
+    """
+    Fits a path to an edited script, or returns None.
+    """
 
-        if isinstance(n, renpy.ast.UserStatement):
-            add(n, n.get_next())
-        elif getattr(n, "next", None) is not None:
-            add(n, n.next)
+    rv = []
+
+    for start, end in zip(path, [*path[1:], node]):
+        rv.append(start)
+
+        # Maps each statement to the one before it.
+        reached = {start: None}
+        todo = [start]
+
+        for n in todo:
+            following = list(followers(n))
+
+            if end in following:
+                break
+
+            for i in following:
+                if i.name in added and i not in reached:
+                    reached[i] = n
+                    todo.append(i)
+        else:
+            return None
+
+        joined = []
+
+        while n is not start:
+            joined.append(n)
+            n = reached[n]
+
+        rv.extend(reversed(joined))
+
+    return rv
+
+
+def warp_to(node, path=None):
+    """
+    Runs the statements before a statement, then continues there.
+    """
+
+    run = find_path(node) if path is None else path
+
+    renpy.livereload.catchup.record_warp(run, node)
+    reconstruct(run)
+
+    # Now, return the name of the place where we will warp to. This
+    # becomes the new starting point of the game.
+
+    renpy.config.skipping = None
+    renpy.game.after_rollback = True
+
+    renpy.exports.block_rollback()
+
+    renpy.game.context().goto_label(node.name)
+    renpy.game.context().come_from(node.name, "_after_warp")
+    raise renpy.execution.RestartContext()
+
+
+def warp():
+    """
+    Given a filename and line number, this attempts to warp the user
+    to that filename and line number.
+    """
+
+    global warp_spec
+
+    spec = warp_spec
+    warp_spec = None
+
+    if spec is None:
+        warp_again = renpy.livereload.catchup.take_warp()
+
+        if warp_again is not None:
+            warp_to(*warp_again)
+
+        return None
+
+    if ":" not in spec:
+        raise Exception("No : found in warp location.")
+
+    filename, line = spec.split(":", 1)
+    line = int(line)
+
+    if not renpy.config.developer:
+        raise Exception("Can't warp, developer mode disabled.")
+
+    if not filename.startswith("game/"):
+        filename = "game/" + filename
 
     # Now, attempt to find a statement preceding the line that the
     # user wants to warp to.
@@ -309,31 +405,4 @@ def warp():
     linenumber = max(n.linenumber for n in candidates)
     node = next(n for n in candidates if n.linenumber == linenumber)
 
-    # Now, determine a list of nodes to run while getting to this node.
-    run = []
-    n = node
-
-    while True:
-        n = prev.pop(n, None)
-        if n:
-            run.append(n)
-        else:
-            break
-
-    run.reverse()
-
-    run = run[-renpy.config.warp_limit :]
-
-    reconstruct(run)
-
-    # Now, return the name of the place where we will warp to. This
-    # becomes the new starting point of the game.
-
-    renpy.config.skipping = None
-    renpy.game.after_rollback = True
-
-    renpy.exports.block_rollback()
-
-    renpy.game.context().goto_label(node.name)
-    renpy.game.context().come_from(node.name, "_after_warp")
-    raise renpy.execution.RestartContext()
+    warp_to(node)

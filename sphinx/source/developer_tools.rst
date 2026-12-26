@@ -51,6 +51,8 @@ Shift+D Developer Menu
 When :var:`config.developer` is true, hitting Shift+D will display a developer
 menu that provides easy access to some of the features given below.
 
+.. _shift-r-reloading:
+
 Shift+R Reloading
 -----------------
 
@@ -58,17 +60,40 @@ When :var:`config.developer` is True, hitting Shift+R will save the current
 game, reload the game script, and reload the game. This will often place you at
 the last unchanged statement encountered before Shift+R was pressed.
 
-After the first reload, the game will be in autoreload mode, and any changes
-to files accessed since the last reload will cause the game to be reloaded
-again.
+After the first reload, the game will be in autoreload mode. Pressing Shift+R
+again turns autoreload mode off. While it's on, saving a script changes the
+running game, without reloading it:
 
-This allows the developer to make script changes with an external editor, and
-not have to exit and restart Ren'Py to see the effect of the changes.
+* When a line the game has already run changes, the game goes back to that line,
+  and runs to where it was with the same choices and input. If the script asks
+  something new on the way, the game stops there.
+* When a definition changes, it runs again along with the definitions, styles,
+  and screens that use it. This covers the ``define``, ``default``, ``image``,
+  ``transform``, ``style``, ``screen``, and ``translate`` statements, and the
+  functions, classes, and variables in ``init python`` blocks.
+* When a script has an error, the error is shown at the top of the game. The
+  game keeps running the previous version of the script until the error is
+  fixed.
 
-Note that game state, which includes variable values and scene lists, is
-preserved across the reload. This means that if one of those statements is
-changed, it is necessary to rollback and re-execute the statement to see its
-new effect.
+Only lines that can still be rolled back to are run again. A variable that the
+game changed keeps its value when its ``default`` statement is edited.
+
+Some changes reload the whole game, which takes longer. Scripts that haven't
+changed aren't read again, unless the game's Python uses ``renpy.ast`` or
+``renpy.game.script``. These changes reload the game:
+
+* Setting a ``config`` or ``build`` variable.
+* A ``define`` that changes a variable in place, like ``define cast += ["Eileen"]``.
+* Python that runs when the game starts and does more than define functions,
+  classes, and variables.
+* The priority of an ``init`` statement.
+* Adding, renaming, or deleting a script.
+* Removing a screen while it's shown, or removing something that's defined in
+  more than one place.
+
+Changes to other files the game has used, such as images, are also picked up in
+autoreload mode. Setting :var:`config.live_reload` to False reloads the game for
+every change to a script.
 
 Shift+R reloading does not work in a replay.
 

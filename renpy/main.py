@@ -66,21 +66,24 @@ def run(restart):
     renpy.python.clean_stores()
     log_clock("Cleaning stores")
 
-    renpy.sl2.slast.load_cache()
-    log_clock("Load screen analysis")
+    # Live reload analyzes each screen when it's first shown.
+    if not renpy.livereload.active():
+        renpy.sl2.slast.load_cache()
+        log_clock("Load screen analysis")
 
-    # Analyze the screens.
-    renpy.display.screen.analyze_screens()
-    log_clock("Analyze screens")
+        # Analyze the screens.
+        renpy.display.screen.analyze_screens()
+        log_clock("Analyze screens")
+
+        if not restart:
+            renpy.sl2.slast.save_cache()
+            log_clock("Save screen analysis")
 
     if not restart:
-        renpy.sl2.slast.save_cache()
-        log_clock("Save screen analysis")
-
-        renpy.pyanalysis.save_cache()
+        renpy.livereload.defer(renpy.pyanalysis.save_cache)
         log_clock("Save pyanalysis")
 
-        renpy.python.compile_cache.save()
+        renpy.livereload.defer(renpy.python.compile_cache.save)
         log_clock("Save bytecode")
 
     # Handle arguments and commands.
@@ -312,6 +315,10 @@ def main():
 
     gc.set_threshold(*renpy.config.gc_thresholds)
 
+    # Loading makes few cycles, and many objects.
+    if renpy.livereload.active():
+        gc.disable()
+
     renpy.game.exception_info = "Before loading the script."
 
     # Clear the line cache, since the script may have changed.
@@ -386,8 +393,9 @@ def main():
 
     renpy.execution.not_infinite_loop(60)
 
-    # Load bytecode from file.
-    renpy.python.compile_cache.load()
+    # Load bytecode from file, unless it's in memory.
+    if not renpy.python.compile_cache.new_bytecode_cache:
+        renpy.python.compile_cache.load()
 
     # Load the script.
     renpy.game.exception_info = "While loading the script."
@@ -516,7 +524,8 @@ def main():
 
         log_clock("Running init code")
 
-        renpy.pyanalysis.load_cache()
+        if not renpy.pyanalysis.new_ccache.ast_eval_cache:
+            renpy.pyanalysis.load_cache()
         log_clock("Loading analysis data")
 
         # Analyze the script and compile ATL.
@@ -561,7 +570,8 @@ def main():
         # Init the keymap.
         renpy.display.behavior.init_keymap()
 
-        gc.collect(2)
+        renpy.livereload.defer(renpy.livereload.images.forget)
+        renpy.livereload.defer(renpy.livereload.collect_garbage)
 
         if gc.garbage:
             del gc.garbage[:]
@@ -630,7 +640,8 @@ def main():
 
                 renpy.display.tts.stop_tts()
 
-                renpy.persistent.update(True)
+                # Live reload only writes persistent data that changed.
+                renpy.persistent.update(not renpy.livereload.active())
                 renpy.persistent.save_on_quit_MP()
 
                 # Reset live2d if it exists.

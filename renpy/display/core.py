@@ -978,7 +978,8 @@ class Interface:
         if renpy.android:
             self.check_android_start()
 
-        gc.collect()
+        if not renpy.livereload.active():
+            gc.collect()
 
         if gc.garbage:
             del gc.garbage[:]
@@ -2443,6 +2444,10 @@ class Interface:
 
             pause_start = get_time()
 
+            if (answer := renpy.livereload.catchup.answer(kwargs.get("roll_forward"), trans_pause)) is not None:
+                repeat = False
+                rv = answer[0]
+
             while repeat:
                 self.interaction_counter += 1
 
@@ -2496,7 +2501,7 @@ class Interface:
         Considers if we should perform a garbage collection.
         """
 
-        if not renpy.config.manage_gc:
+        if not renpy.config.manage_gc or not gc.isenabled():
             return
 
         count = gc.get_count()

@@ -230,6 +230,18 @@ def load_lines(filename, elided_filename):
             pos += 1
 
 
+def forget_lines(filename):
+    """
+    Forgets the lines of `filename`, which is an elided filename.
+    """
+
+    if filename in files:
+        files.discard(filename)
+
+        for i in [i for i in lines if i[0] == filename]:
+            del lines[i]
+
+
 def ensure_loaded(filename):
     """
     Ensures that the given filename and linenumber are loaded. Doesn't do
@@ -344,6 +356,7 @@ def insert_line_before(code, filename, linenumber):
             f.write(data)
 
         renpy.loader.add_auto(old_line.filename, force=True)
+        renpy.livereload.edit.forget_source(old_line.filename)
 
     lines[filename, linenumber] = new_line
 
@@ -377,6 +390,7 @@ def remove_line(filename, linenumber):
             f.write(data)
 
         renpy.loader.add_auto(line.filename, force=True)
+        renpy.livereload.edit.forget_source(line.filename)
 
 
 def get_full_text(filename, linenumber):

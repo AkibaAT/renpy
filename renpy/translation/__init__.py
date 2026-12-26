@@ -98,9 +98,8 @@ class ScriptTranslator(object):
         # that language.
         self.python = collections.defaultdict(list)
 
-        # A map from filename to a list of additional strings we've found
-        # in that file.
-        self.additional_strings = collections.defaultdict(list)
+        # Nodes that can have additional strings, by filename.
+        self.string_nodes = collections.defaultdict(list)
 
         # Scan for languages.
 
@@ -117,10 +116,13 @@ class ScriptTranslator(object):
 
         return len(self.default_translates)
 
-    def take_translates(self, nodes: list[renpy.ast.Node]):
+    def take_translates(self, nodes: list[renpy.ast.Node], label: str | None = None):
         """
         Takes the translates out of the flattened list of statements, and stores
         them into the dicts above.
+
+        `label`
+            The label that contains the statements.
         """
 
         if not nodes:
@@ -136,8 +138,6 @@ class ScriptTranslator(object):
 
         filename = renpy.lexer.unelide_filename(nodes[0].filename)
         filename = os.path.normpath(os.path.abspath(filename))
-
-        label = None
 
         for n in nodes:
             if not n.translation_relevant:
@@ -182,8 +182,63 @@ class ScriptTranslator(object):
                     self.chain_worklist.append((n.identifier, n.language))
 
             else:
-                for line in n.get_translation_strings():
-                    self.additional_strings[filename].append(line)
+                self.string_nodes[filename].append(n)
+
+    def get_additional_strings(self, filename: str) -> list[tuple[int, str]]:
+        """
+        Returns a file's additional strings, with their lines.
+        """
+
+        return [i for n in self.string_nodes.get(filename, ()) for i in n.get_translation_strings()]
+
+    def forget_translates(self, nodes: list[renpy.ast.Node]):
+        """
+        Removes the translates that take_translates stored.
+        """
+
+        forgotten = {id(i) for i in nodes if i.translation_relevant}
+
+        if not forgotten:
+            return
+
+        filename = renpy.lexer.unelide_filename(nodes[0].filename)
+        filename = os.path.normpath(os.path.abspath(filename))
+
+        if filename in self.file_translates:
+            self.file_translates[filename] = [i for i in self.file_translates[filename] if id(i[1]) not in forgotten]
+
+        if filename in self.string_nodes:
+            self.string_nodes[filename] = [i for i in self.string_nodes[filename] if id(i) not in forgotten]
+
+        for by_language in (self.python, self.block, self.early_block):
+            for language, translates in by_language.items():
+                by_language[language] = [i for i in translates if id(i) not in forgotten]
+
+        for n in nodes:
+            if not isinstance(n, (renpy.ast.Translate, renpy.ast.TranslateSay)):
+                continue
+
+            if n.language is None:
+                if self.default_translates.get(n.identifier) is n:
+                    del self.default_translates[n.identifier]
+            elif self.language_translates.get((n.identifier, n.language)) is n:
+                del self.language_translates[n.identifier, n.language]
+
+    def rechain(self, nodes: list[renpy.ast.Node]):
+        """
+        Chains the translations of nodes again.
+        """
+
+        for n in nodes:
+            if not isinstance(n, (renpy.ast.Translate, renpy.ast.TranslateSay)):
+                continue
+
+            for language in self.languages if n.language is None else (n.language,):
+                if (n.identifier, language) in self.language_translates:
+                    self.chain_worklist.append((n.identifier, language))
+
+        self.chain_worklist = [i for i in dict.fromkeys(self.chain_worklist) if i in self.language_translates]
+        self.chain_translates()
 
     def chain_translates(self):
         """
@@ -288,9 +343,19 @@ def encode_say_string(s):
 
 
 class Restructurer(object):
-    def __init__(self, children):
-        self.label = None
-        self.alternate = None
+    def __init__(self, children, label=None, alternate=None, replaced=()):
+        """
+        `label`, `alternate`
+            Labels before children.
+
+        `replaced`
+            Statements freeing identifiers.
+        """
+
+        self.label = label
+        self.alternate = alternate
+
+        self.replaced = {id(i) for i in replaced}
 
         self.preexisting_identifiers = set()
         self.identifiers = set()
@@ -309,10 +374,9 @@ class Restructurer(object):
         if identifier in self.identifiers:
             return True
 
-        if identifier in renpy.game.script.translator.default_translates:
-            return True
+        translate = renpy.game.script.translator.default_translates.get(identifier, None)
 
-        return False
+        return translate is not None and id(translate) not in self.replaced
 
     def unique_identifier(self, label, digest):
         if label is None:
@@ -488,8 +552,8 @@ class Restructurer(object):
         children[:] = new_new_children
 
 
-def restructure(children):
-    Restructurer(children)
+def restructure(children, replaced=()):
+    Restructurer(children, replaced=replaced)
 
 
 ################################################################################

@@ -534,41 +534,55 @@ label _save_reload_game:
 
         renpy.music.stop()
 
+        if renpy.livereload.has_saved_game():
+            renpy.utter_restart()
+
         if renpy.session.get("_reload_slot", None) and renpy.can_load(renpy.session["_reload_slot"]):
             renpy.utter_restart()
 
         if (renpy.game.log is None) or (renpy.game.log.current is None):
             renpy.utter_restart()
 
-        renpy.session["_reload_slot"] = "_reload-1"
-
         import time
         renpy.session["_reload_time"] = time.time()
+
+        # Live reload shows the game until it's replaced.
+        if renpy.livereload.active():
+            for i in config.bottom_layers + config.layers + config.top_layers:
+                renpy.scene(layer=i)
+
+            renpy.livereload.save_game()
+            renpy.utter_restart()
+
+        renpy.session["_reload_slot"] = "_reload-1"
 
         renpy.take_screenshot((config.thumbnail_width, config.thumbnail_height))
 
         for i in config.bottom_layers + config.layers + config.top_layers:
             renpy.scene(layer=i)
 
-        ui.add(Solid((0, 0, 0, 255)))
-        ui.text("Saving game...",
-                size=32, xalign=0.5, yalign=0.5, color="#fff", style="_text")
+        def show_status(message):
+            ui.add(Solid((0, 0, 0, 255)))
+            ui.text(message,
+                    size=32, xalign=0.5, yalign=0.5, color="#fff", style="_text")
 
-        ui.pausebehavior(0)
-        ui.interact(suppress_overlay=True, suppress_underlay=True)
+            ui.pausebehavior(0)
+            ui.interact(suppress_overlay=True, suppress_underlay=True)
 
+        show_status("Saving game...")
         renpy.save("_reload-1", "reload save game")
-
-        ui.add(Solid((0, 0, 0, 255)))
-        ui.text("Reloading script...",
-                size=32, xalign=0.5, yalign=0.5, color="#fff", style="_text")
-
-        ui.pausebehavior(0)
-        ui.interact(suppress_overlay=True, suppress_underlay=True)
+        show_status("Reloading script...")
 
         renpy.utter_restart()
 
 label _load_reload_game:
+
+    if renpy.livereload.has_saved_game():
+        python hide:
+            for i in config.bottom_layers + config.layers + config.top_layers:
+                renpy.scene(layer=i)
+
+            renpy.livereload.load_game()
 
     python hide:
 

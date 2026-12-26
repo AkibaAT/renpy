@@ -21,10 +21,13 @@
 
 
 """
-Tests for renpy.loader: availability checks for renamed files, and the directories searched when a file is loaded by
-name.
+Tests for renpy.loader: availability checks for renamed files, the directories searched when a file is loaded by
+name, and finding files that change while the game runs.
 """
 
+import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -257,3 +260,146 @@ def test_compatibility_variable_disables_search(mocker):
 
     assert loader.get_prefixes(tl=False, directory="audio") == ["", "audio/"]
     assert loader.get_prefixes(tl=False, directory="images") == ["", "images/"]
+
+
+################################################################################
+# Autoreload
+################################################################################
+
+
+@pytest.fixture(params=["watched", "polled"])
+def autoreload(mocker, tmp_path, request):
+    """
+    Runs the autoreload thread. Returns a function awaiting a file.
+    """
+
+    if request.param == "polled":
+        mocker.patch("renpy.livereload.watch.start", return_value=None)
+    elif not sys.platform.startswith("linux"):
+        pytest.skip("changes are only reported on Linux")
+
+    script = tmp_path / "a.rpy"
+    script.write_text("label start:\n")
+
+    found = threading.Event()
+    mocker.patch.object(renpy, "autoreload", True)
+    mocker.patch.object(renpy.config, "gamedir", str(tmp_path))
+    mocker.patch.object(renpy.config, "commondir", None)
+    mocker.patch.object(renpy.display, "interface", SimpleNamespace(started=True, post_time_event=found.set))
+    mocker.patch.object(renpy.livereload, "idle_start", 0.0)
+
+    for name in ("auto_mtimes", "auto_directories"):
+        mocker.patch.object(loader, name, {})
+
+    for name in ("needs_autoreload", "auto_quit_flag", "auto_thread", "auto_watch", "auto_start_time"):
+        mocker.patch.object(loader, name, getattr(loader, name))
+
+    loader.add_auto(str(script))
+    loader.auto_init()
+
+    def wait(path):
+        deadline = time.monotonic() + 10
+
+        while str(path) not in loader.needs_autoreload:
+            assert found.wait(max(deadline - time.monotonic(), 0)), "the change wasn't found"
+            found.clear()
+
+    # The thread has looked through the directory once it's known.
+    while str(tmp_path) not in loader.auto_directories:
+        time.sleep(0.001)
+
+    yield wait
+    loader.auto_quit()
+    renpy.livereload.watch.close()
+
+
+def test_autoreload_finds_an_edited_script(autoreload, tmp_path):
+    """A script is reported after it's saved."""
+
+    (tmp_path / "a.rpy").write_text("label start:\n    pass\n")
+    autoreload(tmp_path / "a.rpy")
+
+
+def test_autoreload_finds_a_new_script_in_a_new_directory(autoreload, tmp_path):
+    """New scripts are found through their directory."""
+
+    (tmp_path / "chapters").mkdir()
+    (tmp_path / "chapters" / "b.rpy").write_text("label second:\n")
+    autoreload(tmp_path / "chapters" / "b.rpy")
+
+
+def test_autoreload_waits_for_an_emptied_script_to_be_written(autoreload, tmp_path):
+    """Some editors empty a file before writing it."""
+
+    script = tmp_path / "a.rpy"
+    script.write_text("")
+    time.sleep(0.02)
+    assert not loader.needs_autoreload
+
+    script.write_text("label start:\n    pass\n")
+    autoreload(script)
+
+
+@pytest.mark.parametrize("autoreload", ["watched"], indirect=True)
+def test_an_edit_interrupts_a_check_of_every_file(autoreload, mocker, tmp_path):
+    """Large games have thousands of images and sounds."""
+
+    script = tmp_path / "a.rpy"
+    auto_mtime = loader.auto_mtime
+    checked = []
+
+    def record(fn):
+        checked.append(fn)
+
+        if len([i for i in checked if i.endswith(".png")]) == 1:
+            script.write_text("label start:\n    pass\n")
+
+        return auto_mtime(fn)
+
+    mocker.patch.object(loader, "auto_mtime", record)
+
+    with loader.auto_lock:
+        loader.auto_mtimes.update({f"{tmp_path}/{i}.png": None for i in range(1000)})
+
+    autoreload(script)
+    images = [i.endswith(".png") for i in checked]
+    assert images.count(True) >= 1
+    assert images[images.index(True) :].index(False) <= loader.AUTO_FILE_COUNT
+
+
+def test_an_interrupted_check_still_finds_new_scripts(mocker, tmp_path):
+    """The directory is checked again from the start."""
+
+    interrupted = iter([False, True])
+    interface = SimpleNamespace(post_time_event=lambda: None)
+    mocker.patch.object(renpy.display, "interface", interface)
+    mocker.patch.object(loader, "auto_directories", {})
+    mocker.patch.object(loader, "auto_mtimes", {})
+    mocker.patch.object(loader, "needs_autoreload", set())
+    mocker.patch.object(loader, "auto_quit_flag", True)
+    mocker.patch.object(loader, "auto_interrupted", lambda: next(interrupted, False))
+
+    (tmp_path / "old").mkdir()
+    assert loader.auto_check_directory(str(tmp_path))
+
+    (tmp_path / "new").mkdir()
+    (tmp_path / "new" / "a.rpy").write_text("label start:\n")
+
+    assert not loader.auto_check_directory(str(tmp_path))
+    assert loader.auto_check_directory(str(tmp_path))
+    assert loader.needs_autoreload == {f"{tmp_path}/new/a.rpy"}
+
+
+def test_only_files_outside_the_common_directory_are_watched(mocker, tmp_path):
+    """The engine's own files don't change while a game runs."""
+
+    mocker.patch.object(renpy, "autoreload", True)
+    mocker.patch.object(renpy.config, "commondir", str(tmp_path / "common"))
+    mocker.patch.object(loader, "auto_mtimes", {})
+
+    for name in ("common", "common_ideas"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a.rpy").write_text("")
+        loader.add_auto(str(tmp_path / name / "a.rpy"))
+
+    assert list(loader.auto_mtimes) == [f"{tmp_path}/common_ideas/a.rpy"]

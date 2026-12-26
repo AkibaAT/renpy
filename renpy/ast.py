@@ -85,9 +85,36 @@ class PyCode(Object):
     source: str
     location: tuple[Any, ...]
     mode: Literal["eval", "exec", "hide"] = "eval"
-    bytecode: bytes | None
+    _bytecode: Any
     py: int = 3
     hashcode: int
+
+    MOVED = "moved"
+    "The value of _bytecode when the line number has changed."
+
+    @property
+    def bytecode(self) -> Any:
+        """The compiled code, or None before it's compiled."""
+
+        if self._bytecode == PyCode.MOVED:
+            self._bytecode = self.compile()
+
+        return self._bytecode
+
+    @bytecode.setter
+    def bytecode(self, value: Any):
+        self._bytecode = value
+
+    def compile(self) -> Any:
+        return renpy.python.py_compile(
+            self.source,
+            self.mode,
+            filename=self.filename,
+            lineno=self.linenumber,
+            py=self.py,
+            hashcode=self.hashcode,
+            column=self.col_offset,
+        )
 
     def __getstate__(self):
         return (1, self.source, (self.filename, self.linenumber), self.mode, self.py, self.hashcode, self.col_offset)

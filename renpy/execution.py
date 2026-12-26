@@ -646,6 +646,7 @@ class Context(renpy.object.Object):
 
         developer = renpy.config.developer
         tracing = sys.gettrace() is not None
+        live_reload = renpy.livereload.available()
 
         # Is this the first time through the loop?
         first = True
@@ -723,6 +724,9 @@ class Context(renpy.object.Object):
                     # Debugger hook - call pre-statement callbacks
                     for callback in renpy.config.pre_statement_callbacks:
                         callback(node)
+
+                    if live_reload:
+                        renpy.livereload.catchup.before_statement(self, node)
 
                     node.execute()
 

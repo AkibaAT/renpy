@@ -217,6 +217,22 @@ def compile_event(key, keydown):
 event_cache = {}
 keyup_cache = {}
 
+# A map from event expressions to functions that check them.
+event_checks = {}
+
+
+def check_event(key, keydown):
+    """
+    Returns a function that checks if an event matches `key`.
+    """
+
+    expr = compile_event(key, keydown)
+
+    if expr not in event_checks:
+        event_checks[expr] = eval("lambda ev : " + expr, globals())
+
+    return event_checks[expr]
+
 
 def init_keymap():
     """
@@ -228,11 +244,8 @@ def init_keymap():
             renpy.config.keymap.setdefault(binding, [])
 
     for keysym in renpy.config.keymap:
-        check_code = eval("lambda ev : " + compile_event(keysym, True), globals())
-        event_cache[keysym] = check_code
-
-        check_code = eval("lambda ev : " + compile_event(keysym, False), globals())
-        keyup_cache[keysym] = check_code
+        event_cache[keysym] = check_event(keysym, True)
+        keyup_cache[keysym] = check_event(keysym, False)
 
 
 def clear_keymap_cache():
@@ -309,7 +322,7 @@ def map_event(ev, keysym):
 
     check_code = event_cache.get(keysym, None)
     if check_code is None:
-        check_code = eval("lambda ev : " + compile_event(keysym, True), globals())
+        check_code = check_event(keysym, True)
         event_cache[keysym] = check_code
 
     return check_code(ev)
@@ -327,7 +340,7 @@ def map_keyup(ev, keysym):
 
     check_code = keyup_cache.get(keysym, None)
     if check_code is None:
-        check_code = eval("lambda ev : " + compile_event(keysym, False), globals())
+        check_code = check_event(keysym, False)
         keyup_cache[keysym] = check_code
 
     return check_code(ev)

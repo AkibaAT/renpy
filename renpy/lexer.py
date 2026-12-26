@@ -661,6 +661,16 @@ class SubParse:
             return f"<SubParse {self.block[0].filename}:{self.block[0].linenumber}>"
 
 
+@functools.lru_cache
+def plain_python(delim: str) -> re.Pattern[str]:
+    """
+    Matches Python without strings, brackets, escapes, or characters in `delim`.
+    """
+
+    word = r"a-zA-Z0-9_\x80-\U0010ffff"
+    return re.compile(rf"""(?:[{word}]+(?![{word}"'])|[^{word}"'()\[\]{{}}\\{re.escape(delim)}])+""")
+
+
 class Lexer:
     """
     The lexer that is used to lex script files. This works on the idea
@@ -1398,8 +1408,13 @@ class Lexer:
         """
 
         start = self.pos
+        skip = plain_python(delim).match
 
         while not self.eol():
+            if m := skip(self.text, self.pos):
+                self.pos = m.end()
+                continue
+
             c = self.text[self.pos]
 
             if c in delim:

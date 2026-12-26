@@ -260,3 +260,27 @@ def test_string_names_are_munged(mocker, munge_in_strings, source, expected_all,
     lines = renpy.lexer.list_logical_lines("game/x.rpy", source + "\n")
 
     assert [text for _, _, text in lines] == [expected]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "x if y else z",
+        "'a:b'",
+        r"'\':'",
+        "r':' + rb':'",
+        'name"a:b"',
+        "x1f':{y:3}'",
+        "{'a': 1, 'b': x[1:2]}",
+        "f(lambda: 1) [2:3]",
+        "größe + 'ß:'",
+        '"""a:"b":c"""',
+    ],
+)
+def test_delimiters_inside_python_are_skipped(code):
+    """Delimiters in strings and brackets don't end the expression."""
+
+    lexer = make_lexer(code + ": rest: 'more'")
+
+    assert lexer.delimited_python(":", expr=False) == code
+    assert lexer.rest() == ": rest: 'more'"

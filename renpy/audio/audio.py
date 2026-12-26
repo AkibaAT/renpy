@@ -945,6 +945,20 @@ class Channel(object):
 
         return renpysound.video_ready(self.number)
 
+    def free_number(self):
+        """
+        Stops playback, and resets this channel's sound settings.
+        """
+
+        if self._number is None:
+            return
+
+        renpysound.stop(self._number)
+        renpysound.set_volume(self._number, 1.0)
+        renpysound.set_pan(self._number, 0.0, 0)
+        renpysound.set_secondary_volume(self._number, 1.0, 0)
+        renpysound.set_video(self._number, renpysound.NO_VIDEO)
+
 
 # A list of channels we know about.
 all_channels = []
@@ -1127,14 +1141,25 @@ periodic_thread = None
 periodic_thread_quit = True
 
 
+# The settings the audio device was opened with.
+device = None
+
+
 def init():
     global periodic_thread
     global periodic_thread_quit
 
     global pcm_ok
     global mix_ok
+    global device
+
+    # The settings of the device that was kept, if any.
+    kept = renpy.session.pop("_audio_device", None)
 
     if not renpy.config.sound or ("RENPY_DISABLE_SOUND" in os.environ):
+        if kept is not None:
+            renpysound.quit()
+
         pcm_ok = False
         mix_ok = False
         return
@@ -1162,14 +1187,21 @@ def init():
         if "RENPY_SOUND_BUFSIZE" in os.environ:
             bufsize = int(os.environ["RENPY_SOUND_BUFSIZE"])
 
+        device = (renpy.config.sound_sample_rate, 2, bufsize, False, renpy.config.equal_mono, renpy.config.linear_fades)
+
+        if kept is not None and kept != device:
+            renpysound.quit()
+
         try:
-            renpysound.init(
-                renpy.config.sound_sample_rate, 2, bufsize, False, renpy.config.equal_mono, renpy.config.linear_fades
-            )
+            if kept != device:
+                renpysound.init(*device)
+
             pcm_ok = True
         except Exception:
             renpy.display.log.write("Audio and video init failed. Proceeding anyway.")
             renpy.display.log.exception()
+
+            device = None
 
             os.environ["SDL_AUDIODRIVER"] = "dummy"
 
@@ -1215,11 +1247,19 @@ def fadeout_all():
     periodic()
 
 
-def quit():
+def quit(keep_device=False):
+    """
+    Stops all audio. `keep_device` leaves the device open for init.
+    """
+
     global periodic_thread_quit
 
     global pcm_ok
     global mix_ok
+
+    # Loading can end before init takes the device over.
+    if not keep_device and renpy.session.pop("_audio_device", None) is not None:
+        renpysound.quit()
 
     if periodic_thread is not None:
         with periodic_condition:
@@ -1242,7 +1282,14 @@ def quit():
         c.playing_midi = False
         c.synchro_start = False
 
-    renpysound.quit()
+    if keep_device and device is not None:
+        for c in all_channels:
+            c.free_number()
+
+        unpause_all()
+        renpy.session["_audio_device"] = device
+    else:
+        renpysound.quit()
 
     pcm_ok = None
     mix_ok = None

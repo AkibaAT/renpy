@@ -30,7 +30,6 @@ import re
 import io
 import unicodedata
 import time
-import pathlib
 
 from renpy.pygame.iostream import IOPath, IOBuffer, IOSubFile
 
@@ -901,6 +900,27 @@ needs_autoreload = set()
 # A map from filename to mtime, or None if the file doesn't exist.
 auto_mtimes = {}
 
+# The shortest time between checks for changed scripts, in seconds.
+AUTO_SCRIPT_INTERVAL = 0.02
+
+# Seconds between checks for other changed files.
+AUTO_FILE_INTERVAL = 0.5
+
+# How many scripts are checked at a time.
+AUTO_SCRIPT_COUNT = 50
+
+# How many files are checked between looks at the watch.
+AUTO_FILE_COUNT = 5
+
+# How much longer the wait is than a check.
+AUTO_IDLE_RATIO = 25
+
+# Seconds a file must go unchanged before it's loaded.
+AUTO_SETTLE_TIME = 0.008
+
+# How long an empty file must go unchanged, in seconds.
+AUTO_EMPTY_SETTLE_TIME = 0.25
+
 # The thread used for autoreload.
 auto_thread = None
 
@@ -909,6 +929,15 @@ auto_quit_flag = True
 
 # The lock used by auto_thread.
 auto_lock = threading.Condition()
+
+# Reports changes as they happen, or None when polling.
+auto_watch = None
+
+# When the autoreload thread was started.
+auto_start_time = 0.0
+
+# Maps each directory to its mtime, scripts, and directories.
+auto_directories = {}
 
 # Used to indicate that this file is blacklisted.
 auto_blacklisted = renpy.object.Sentinel("auto_blacklisted")
@@ -939,7 +968,7 @@ def add_auto(fn, force=False):
 
     fn = fn.replace("\\", "/")
 
-    if renpy.config.commondir and pathlib.Path(fn).is_relative_to(renpy.config.commondir):
+    if renpy.config.commondir and fn.startswith(renpy.config.commondir.replace("\\", "/").rstrip("/") + "/"):
         return
 
     for e in renpy.config.autoreload_blacklist:
@@ -954,7 +983,175 @@ def add_auto(fn, force=False):
         auto_mtimes[fn] = mtime
 
 
-max_mtime = 0
+def auto_settle(fn):
+    """
+    Waits until fn has stopped changing.
+    """
+
+    def stat():
+        try:
+            st = os.stat(fn)
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
+    current = stat()
+
+    while not auto_quit_flag:
+        # Editors can empty, or replace, a file while saving it.
+        empty = current is None or current[1] == 0
+        time.sleep(AUTO_EMPTY_SETTLE_TIME if empty else AUTO_SETTLE_TIME)
+
+        previous, current = current, stat()
+
+        if current == previous:
+            return
+
+
+def auto_check(filenames, settle=True):
+    """
+    Adds changed files to needs_autoreload. Returns true if any changed.
+    """
+
+    changed = [fn for fn, mtime in filenames if mtime is not auto_blacklisted and auto_mtime(fn) != mtime]
+
+    for fn in changed:
+        if settle or not auto_has_data(fn):
+            auto_settle(fn)
+
+        with auto_lock:
+            if auto_mtime(fn) != auto_mtimes[fn]:
+                needs_autoreload.add(fn)
+
+    if changed and renpy.display.interface is not None:
+        renpy.display.interface.post_time_event()
+
+    return bool(changed)
+
+
+def auto_interrupted():
+    """
+    Returns true if a change was reported while checking files.
+    """
+
+    return auto_watch is not None and auto_watch.has_changes()
+
+
+def auto_check_until_interrupted(filenames):
+    """
+    Returns how many files were checked, and if any changed.
+    """
+
+    changed = False
+
+    for i in range(0, len(filenames), AUTO_FILE_COUNT):
+        changed |= auto_check(filenames[i : i + AUTO_FILE_COUNT])
+
+        if auto_interrupted():
+            return i + AUTO_FILE_COUNT, changed
+
+    return len(filenames), changed
+
+
+def auto_has_data(fn):
+    """
+    Returns true if fn exists, and isn't empty.
+    """
+
+    try:
+        return os.path.getsize(fn) > 0
+    except OSError:
+        return False
+
+
+def auto_check_directory(dn):
+    """
+    Checks a directory for new scripts. Returns false if interrupted.
+    """
+
+    known = auto_directories.get(dn)
+
+    try:
+        if auto_watch is not None and known is None:
+            auto_watch.add(dn)
+
+        mtime = os.stat(dn).st_mtime_ns
+
+        if known is None or known[0] != mtime:
+            entries = [i for i in os.scandir(dn) if not i.name.startswith(".")]
+            scripts = {i.name for i in entries if renpy.livereload.edit.is_script(i.name)}
+            directories = [dn + "/" + i.name for i in entries if i.is_dir() and i.name not in ("cache", "saves")]
+        else:
+            _mtime, scripts, directories = known
+    except OSError:
+        return True
+
+    if known is not None:
+        for name in scripts - known[1]:
+            auto_add_script(dn + "/" + name)
+
+    # The first check decides which scripts are new.
+    if known is None:
+        auto_directories[dn] = (mtime, scripts, directories)
+    elif auto_interrupted():
+        return False
+
+    for i in directories:
+        if not auto_check_directory(i):
+            return False
+
+        # Scripts can be created together with their directory.
+        if known is not None and i not in known[2]:
+            for name in auto_directories.get(i, (0, set(), []))[1]:
+                auto_add_script(i + "/" + name)
+
+    auto_directories[dn] = (mtime, scripts, directories)
+    return True
+
+
+def auto_add_script(fn):
+    """
+    Adds a script that was created to needs_autoreload.
+    """
+
+    if fn in auto_mtimes and auto_mtimes[fn] is not None:
+        return
+
+    auto_settle(fn)
+
+    with auto_lock:
+        needs_autoreload.add(fn)
+
+    renpy.display.interface.post_time_event()
+
+
+def auto_edited(scripts):
+    """
+    The names of the scripts most likely to change.
+    """
+
+    rv = {fn for fn, mtime in scripts if type(mtime) is float and mtime > auto_start_time}
+
+    try:
+        current = renpy.game.context().current
+    except IndexError:
+        current = None
+
+    if isinstance(current, tuple):
+        rv.add(renpy.lexer.unelide_filename(current[0]).replace("\\", "/"))
+
+    return rv
+
+
+def auto_ready():
+    """
+    Returns true once checking files doesn't delay the first frame.
+    """
+
+    if renpy.livereload.active():
+        return renpy.livereload.shown()
+
+    return renpy.display.interface is not None and renpy.display.interface.started
 
 
 def auto_thread_function():
@@ -962,30 +1159,86 @@ def auto_thread_function():
     This thread sets need_autoreload when necessary.
     """
 
-    global max_mtime
+    gamedir = renpy.config.gamedir.replace("\\", "/")
+    next_file_check = 0.0
+    next_file = 0
+    file_time = 0.0
+    next_script = 0
+    wait = AUTO_SCRIPT_INTERVAL
+    changed = set()
 
     while True:
+        if auto_watch is not None:
+            files, check_directories = auto_watch.wait(wait)
+            changed |= files
+
+            if check_directories:
+                next_file_check = 0.0
+
         with auto_lock:
-            auto_lock.wait(1.5)
+            if auto_watch is None:
+                auto_lock.wait(wait)
 
             if auto_quit_flag:
                 return
 
             items = list(auto_mtimes.items())
 
-        for fn, mtime in items:
-            if mtime is auto_blacklisted:
-                continue
+        # Loading is faster without another thread running.
+        if not auto_ready():
+            continue
 
-            new_mtime = auto_mtime(fn)
+        items = [i for i in items if i[0] not in needs_autoreload]
 
-            if new_mtime is not None:
-                max_mtime = max(max_mtime, new_mtime)
+        if changed:
+            auto_check([i for i in items if i[0] in changed], settle=False)
 
-            if new_mtime != mtime:
-                with auto_lock:
-                    if auto_mtime(fn) != auto_mtimes[fn]:
-                        needs_autoreload.add(fn)
+            if any(renpy.livereload.edit.is_script(fn) and auto_mtimes.get(fn) is None for fn in changed):
+                next_file_check = 0.0
+
+        start = time.thread_time()
+
+        scripts = [i for i in items if renpy.livereload.edit.is_script(i[0]) and i[0] not in changed]
+        edited = auto_edited(scripts)
+
+        missed = auto_check([i for i in scripts if i[0] in edited])
+        count, found = auto_check_until_interrupted(scripts[next_script : next_script + AUTO_SCRIPT_COUNT])
+        missed |= found
+
+        if missed and auto_watch is not None:
+            auto_watch.reliable = False
+
+        next_script += count
+
+        if next_script >= len(scripts):
+            next_script = 0
+
+        script_time = time.thread_time() - start
+
+        if time.perf_counter() >= next_file_check and not auto_interrupted():
+            others = [i for i in items if not renpy.livereload.edit.is_script(i[0]) and i[0] not in changed]
+
+            file_start = time.thread_time()
+            finished = auto_check_directory(gamedir)
+
+            if finished:
+                next_file += auto_check_until_interrupted(others[next_file:])[0]
+                finished = next_file >= len(others)
+
+            file_time += time.thread_time() - file_start
+
+            if finished:
+                next_file_check = time.perf_counter() + max(AUTO_FILE_INTERVAL, file_time * AUTO_IDLE_RATIO)
+                next_file = 0
+                file_time = 0.0
+
+        wait = max(AUTO_SCRIPT_INTERVAL, script_time * AUTO_IDLE_RATIO)
+
+        # Files are still checked, as network drives don't report changes.
+        if auto_watch is not None and auto_watch.reliable:
+            wait = AUTO_FILE_INTERVAL
+
+        changed = set()
 
 
 def check_git_index_lock():
@@ -1028,8 +1281,9 @@ def check_autoreload():
     if needs_autoreload and check_git_index_lock():
         return
 
-    if time.time() - max_mtime < 0.050:
-        return
+    renpy.livereload.check_pending()
+
+    scripts = []
 
     while needs_autoreload:
         fn = next(iter(needs_autoreload))
@@ -1048,8 +1302,19 @@ def check_autoreload():
                 func(fn)
                 break
         else:
+            if mtime is not None and renpy.livereload.active() and renpy.livereload.edit.is_script(fn):
+                scripts.append(fn)
+                continue
+
             reloading = True
             renpy.exports.reload_script()
+
+    if scripts and not renpy.livereload.update(scripts):
+        reloading = True
+        renpy.exports.reload_script()
+
+    if renpy.livereload.active():
+        renpy.livereload.idle()
 
 
 def auto_init():
@@ -1060,15 +1325,21 @@ def auto_init():
     global auto_thread
     global auto_quit_flag
     global needs_autoreload
+    global auto_start_time
+    global auto_watch
 
     needs_autoreload = set()
+    auto_start_time = time.time()
+    auto_directories.clear()
 
     if not renpy.autoreload:
+        renpy.livereload.watch.close()
         return
 
     auto_quit_flag = False
 
     if not renpy.emscripten:
+        auto_watch = renpy.livereload.watch.start()
         auto_thread = threading.Thread(target=auto_thread_function)
         auto_thread.daemon = True
         auto_thread.start()
@@ -1079,13 +1350,18 @@ def auto_quit():
     Terminates the autoreload thread.
     """
     global auto_quit_flag
+    global auto_watch
 
     if auto_thread is None:
         return
 
     auto_quit_flag = True
 
+    if auto_watch is not None:
+        auto_watch.wake()
+
     with auto_lock:
         auto_lock.notify_all()
 
     auto_thread.join()
+    auto_watch = None

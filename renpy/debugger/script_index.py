@@ -213,6 +213,12 @@ class ScriptIndex:
 _index: Optional[ScriptIndex] = None
 
 
+def forget_index() -> None:
+    """Forget the index, as the script was edited while running."""
+    global _index
+    _index = None
+
+
 def get_index() -> ScriptIndex:
     """Return the index of the loaded script."""
     global _index

@@ -9,6 +9,19 @@ Changelog (Ren'Py 7.x-)
 8.7.0
 =====
 
+Live Script Editing
+-------------------
+
+In autoreload mode, which :ref:`Shift+R <shift-r-reloading>` turns on, saving a script changes the running game
+instead of reloading it. In most games the change is on screen a few hundredths of a second after the file is saved.
+The game stays at the line it was showing, with the choices the player made, and shows what the edited script would
+have led to.
+
+Errors in an edited script are shown at the top of the game, which keeps running until they are fixed.
+
+Changes that can't be made to a running game, such as setting a configuration variable, still reload it, which is
+faster than before. Setting :var:`config.live_reload` to False reloads the game for every change.
+
 Performance
 -----------
 

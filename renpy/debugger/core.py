@@ -220,10 +220,13 @@ class DebuggerCore:
         # Clear tracked show/scene statements as they may be stale
         self.show_statements.clear()
 
+        self.move_breakpoints()
+        self._update()
+
+    def move_breakpoints(self) -> None:
+        """Move breakpoints to lines the current script can run."""
         for bp in self.breakpoint_manager.resolve_again(get_index().resolve_line):
             self._send_event("breakpoint", {"reason": "changed", "breakpoint": bp.to_dap()})
-
-        self._update()
 
     def _register_hooks(self) -> None:
         """Register debugger hooks with Ren'Py."""

@@ -138,6 +138,8 @@ def play(
 
             if renpy.config.skip_sounds and renpy.config.skipping and (not loop):
                 enqueue = False
+            elif (not loop) and renpy.livereload.catchup.quiet():
+                enqueue = False
             else:
                 enqueue = True
 
@@ -243,6 +245,8 @@ def queue(filenames, channel="music", loop=None, clear_queue=True, fadein=0, tig
                 c.dequeue(True)
 
             if renpy.config.skip_sounds and renpy.config.skipping and (not loop):
+                enqueue = False
+            elif (not loop) and renpy.livereload.catchup.quiet():
                 enqueue = False
             else:
                 enqueue = True

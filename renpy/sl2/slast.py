@@ -69,17 +69,60 @@ profile_log = renpy.log.open(
 STICKY_PROPERTIES = ["group_alt", "extra_alt"]
 
 
-def compile_expr(loc, node):
+# Bytecode by filename, compiler flags, and AST nodes.
+compiled_exprs = {}
+
+
+def compile_expr(loc, node, parts=None):
     """
-    Wraps the node in a python AST, and compiles it.
+    Wraps the node in a python AST, and compiles it. The node must have a location.
+
+    `parts`
+        What `node` was made from, if not from ccache.
     """
 
     filename = loc[0]
     flags = renpy.python.file_compiler_flags.get(filename, 0)
 
-    expr = ast.Expression(body=node)
-    renpy.python.LocationFixer(node)
-    return compile(expr, filename, "eval", flags, True)
+    script = renpy.game.script
+
+    if script is None or not script.keep_scripts:
+        return compile(ast.Expression(body=node), filename, "eval", flags, True)
+
+    if parts is None:
+        parts = [node]
+
+    # The parts are stored, so their ids aren't used again.
+    key = (filename, flags, type(node), *[id(i) if isinstance(i, ast.AST) else i for i in parts])
+
+    if key not in compiled_exprs:
+        compiled_exprs[key] = (parts, compile(ast.Expression(body=node), filename, "eval", flags, True))
+
+    return compiled_exprs[key][1]
+
+
+def locate_node(node, first):
+    """
+    Locates a node made of expressions, starting with `first`.
+    """
+
+    lineno = getattr(first, "lineno", 1)
+    col_offset = getattr(first, "col_offset", 0)
+    end = (lineno, col_offset)
+
+    for i in ast.iter_child_nodes(node):
+        if "lineno" not in i._attributes:
+            continue
+
+        if not hasattr(i, "lineno"):
+            i.lineno = i.end_lineno = lineno
+            i.col_offset = i.end_col_offset = col_offset
+
+        end = max(end, (i.end_lineno, i.end_col_offset))
+
+    node.lineno = lineno
+    node.col_offset = col_offset
+    node.end_lineno, node.end_col_offset = end
 
 
 def predict_pause(context):
@@ -466,8 +509,8 @@ class SLBlock(SLNode):
 
         if keyword_keys:
             node = ast.Dict(keys=keyword_keys, values=keyword_exprs)
-            ast.copy_location(node, keyword_exprs[0])
-            self.keyword_exprs = compile_expr(self.location, node)
+            locate_node(node, keyword_exprs[0])
+            self.keyword_exprs = compile_expr(self.location, node, [*[i.value for i in keyword_keys], *keyword_exprs])
         else:
             self.keyword_exprs = None
 
@@ -835,6 +878,7 @@ class SLDisplayable(SLBlock):
         # Prepare the positional arguments.
 
         exprs = []
+        parts = []
         values = []
         has_exprs = False
         has_values = False
@@ -847,10 +891,12 @@ class SLDisplayable(SLBlock):
             if const == GLOBAL_CONST:
                 values.append(py_eval_bytecode(compile_expr(self.location, node)))
                 exprs.append(ast.Constant(value=0))
+                parts.append(0)
                 has_values = True
             else:
                 values.append(use_expression)
                 exprs.append(node)  # Will be compiled as part of the tuple.
+                parts.append(node)
                 has_exprs = True
 
             self.constant = min(self.constant, const)
@@ -862,8 +908,8 @@ class SLDisplayable(SLBlock):
 
         if has_exprs:
             t = ast.Tuple(elts=exprs, ctx=ast.Load())
-            ast.copy_location(t, exprs[0])
-            self.positional_exprs = compile_expr(self.location, t)
+            locate_node(t, exprs[0])
+            self.positional_exprs = compile_expr(self.location, t, parts)
         else:
             self.positional_exprs = None
 
@@ -2515,6 +2561,10 @@ class SLCustomUse(SLNode):
                 i.dump_const(prefix + "  ")
 
 
+# The screen being prepared, after the screens that use it.
+preparing_screens: "list[SLScreen]" = []
+
+
 class SLScreen(SLBlock):
     """
     This represents a screen defined in the screen language 2.
@@ -2615,6 +2665,8 @@ class SLScreen(SLBlock):
         )
 
     def analyze_screen(self):
+        renpy.livereload.screens.after_reload()
+
         # Have we already been analyzed?
         if self.const_ast:
             return
@@ -2622,10 +2674,13 @@ class SLScreen(SLBlock):
         key = (self.name, self.variant, self.location)
 
         if key in scache.const_analyzed:
+            renpy.livereload.screens.remember(self, [self])
             self.const_ast = scache.const_analyzed[key]
             self.not_const_ast = scache.not_const_analyzed[key]
+            renpy.livereload.screens.analyzed(self)
             return
 
+        renpy.livereload.screens.remember(self, renpy.livereload.screens.parts(self))
         self.const_ast = self
 
         if self.has_transclude():
@@ -2649,15 +2704,51 @@ class SLScreen(SLBlock):
 
         scache.const_analyzed[key] = self.const_ast
         scache.not_const_analyzed[key] = self.not_const_ast
+        renpy.livereload.screens.analyzed(self)
         scache.updated = True
 
     def unprepare_screen(self):
         self.prepared = False
 
+    def prepare_used_screens(self):
+        """
+        Prepares used screens, as constants are taken from them.
+        """
+
+        names = set()
+        self.used_screens(names.add)
+
+        for name in names:
+            used = renpy.display.screen.get_screen_variant(name)
+
+            if used is None or used.ast is None:
+                continue
+
+            if used.ast in preparing_screens:
+                renpy.display.screen.report_use_cycle(i.name for i in preparing_screens)
+
+            used.ast.prepare_screen()
+
     def prepare_screen(self):
         if self.prepared:
             return
 
+        renpy.livereload.screens.after_reload()
+
+        # Screens can use each other.
+        self.prepared = True
+        preparing_screens.append(self)
+
+        try:
+            self.prepare_used_screens()
+            self.prepare_this_screen()
+        except BaseException:
+            self.prepared = False
+            raise
+        finally:
+            preparing_screens.pop()
+
+    def prepare_this_screen(self):
         self.analyze_screen()
 
         # This version ensures we're not using the cache from an old
@@ -2668,8 +2759,6 @@ class SLScreen(SLBlock):
 
         if self.not_const_ast is not self.const_ast:
             self.not_const_ast.prepare(self.not_const_ast.analysis)
-
-        self.prepared = True
 
         if renpy.display.screen.get_profile(self.name).const:
             profile_log.write("CONST ANALYSIS %s", self.name)
@@ -2708,7 +2797,9 @@ class SLScreen(SLBlock):
         return super().report_traceback(name, last)
 
     def copy_on_change(self, cache):
-        SLBlock.copy_on_change(self.const_ast, cache)
+        # Nothing is cached before the screen is analyzed.
+        if self.const_ast is not None:
+            SLBlock.copy_on_change(self.const_ast, cache)
 
     def call_generator(self, *args, **kwargs) -> list[renpy.display.displayable.Displayable]:
         scope = kwargs["_scope"]
