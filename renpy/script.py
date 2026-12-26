@@ -521,7 +521,7 @@ class Script:
 
         all_stmts = collapse_stmts(stmts)
 
-        version = int(time.time() * 100) & 0xFFFFFFFF
+        version = int(time.time() * 100) & 0x7FFFFFFF
 
         old_names = {s.name for s in all_stmts}
 
