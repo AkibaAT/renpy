@@ -90,6 +90,8 @@ class Persistent(object):
                 continue
 
             del self.__dict__[i]
+            renpy.warp.saved_preview_persistent.pop(i, None)
+            renpy.warp.applied_preview_persistent.pop(i, None)
 
         if progress:
             self._seen_ever.clear()
@@ -862,11 +864,12 @@ def ask_untrusted(startup: bool = False, synced: tuple[str, bytes] | None = None
         return False
 
     try:
-        if should_replace:
-            replace(accepted.pop())
+        with renpy.warp.without_preview_persistent():
+            if should_replace:
+                replace(accepted.pop())
 
-        for other in accepted:
-            merge(other)
+            for other in accepted:
+                merge(other)
     finally:
         adopt_preferences()
 
@@ -969,7 +972,8 @@ def update_task(force_save=False, *, background=True):
 
     # While saves are held, the changes are mostly default values, and giving them new change times would make them
     # replace values in the data the player is about to be asked about. They are found once the player has answered.
-    need_save = (not should_hold_save() and find_changes()) or force_save or pending_save
+    with renpy.warp.without_preview_persistent():
+        need_save = (not should_hold_save() and find_changes()) or force_save or pending_save
     pending_save = need_save
 
     yield
@@ -991,7 +995,8 @@ def update_task(force_save=False, *, background=True):
             continue
 
         try:
-            merge(other)
+            with renpy.warp.without_preview_persistent():
+                merge(other)
         finally:
             # Once the game has started, the language can't be changed here, as that has to happen between statements.
             adopt_preferences(keep_translations=not starting)
@@ -1050,7 +1055,8 @@ def save_task(*, background=True, can_hold=False):
     pending_save = True
 
     try:
-        data = dumps(renpy.game.persistent, bad_reduction_name="persistent")
+        with renpy.warp.without_preview_persistent():
+            data = dumps(renpy.game.persistent, bad_reduction_name="persistent")
         yield
         compressed = zlib.compress(data, 3)
         yield

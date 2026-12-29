@@ -20,6 +20,8 @@
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import collections
+import importlib.util
+import os
 import pathlib
 import site
 import socket
@@ -123,14 +125,31 @@ def get_vc_version() -> VersionDict | None:
     # nightly - True if it were a nightly build.
     # version - Semver as a string.
     # version_name - Name of the version.
-    try:
-        import renpy.vc_version as vc_version  # type: ignore
-    except ImportError:
-        return None
+    if "renpy" in sys.modules:
+        try:
+            from renpy import vc_version  # type: ignore
+        except ImportError:
+            return None
+    else:
+        vc_path = pathlib.Path(__file__).with_name("vc_version.py")
+        if not vc_path.exists():
+            return None
+
+        spec = importlib.util.spec_from_file_location("renpy.vc_version", vc_path)
+        if spec is None or spec.loader is None:
+            return None
+        vc_version = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(vc_version)
+        except Exception:
+            return None
 
     major, minor, patch, commit = vc_version.version.split(".")
     semver = (int(major), int(minor), int(patch), int(commit))
-    official = vc_version.official and getattr(site, "renpy_build_official", False)
+    official = vc_version.official and (
+        getattr(site, "renpy_build_official", False)
+        or os.environ.get("OKAPY_OFFICIAL_BUILD", "").lower() in ("true", "1")
+    )
     dirty = getattr(vc_version, "dirty", False)
 
     return VersionDict(
@@ -218,6 +237,7 @@ def get_git_version(nightly: bool = False) -> VersionDict:
             raise Exception("Current git repository is not Ren'Py repository.")
 
         branch = get_output(["git", "branch", "--show-current"])
+        release_tags = get_output(["git", "tag", "--list", "--points-at", "HEAD", "v*"]).splitlines()
         dirty = is_git_dirty()
         commits = get_output(["git", "log", "-99", "--pretty=%cd", "--date=format:%y%m%d"])
 
@@ -230,16 +250,25 @@ def get_git_version(nightly: bool = False) -> VersionDict:
 
         traceback.print_exc()
         branch = "unknown"
+        release_tags = []
         dirty = False
         commit = 0
 
+    fix_semver = ".".join(str(i) for i in branch_to_version["fix"].semver)
+    fix_prefix = f"v{fix_semver}."
+
+    tagged_fix = any(tag.startswith(fix_prefix) and tag[len(fix_prefix) :].isdigit() for tag in release_tags)
+
     if branch in branch_to_version:
         version_obj = branch_to_version[branch]
+    elif branch == f"okapy/{fix_semver}" or (not branch and tagged_fix):
+        # These start from a fix version.
+        version_obj = branch_to_version["fix"]
     else:
         version_obj = branch_to_version["main"]
 
     semver = (*version_obj.semver, commit)
-    official = socket.gethostname() == "eileen"
+    official = socket.gethostname() == "eileen" or os.environ.get("OKAPY_OFFICIAL_BUILD", "").lower() in ("true", "1")
 
     return VersionDict(
         semver=semver,

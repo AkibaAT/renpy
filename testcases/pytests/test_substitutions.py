@@ -243,3 +243,92 @@ def test_remove_interpolations_result_substitutes(text, expected):
     rv, _ = substitutions.substitute(substitutions.remove_interpolations(text), translate=False)
 
     assert rv == expected.replace("[[", "[")
+
+
+################################################################################
+# Warped fallback
+################################################################################
+
+
+@pytest.mark.usefixtures("substitution_config")
+def test_warped_keeps_unset_placeholders_as_literals(mocker):
+    """
+    Missing names, attribute/index lookups, division by zero, and nested ``!i``
+    interpolations fall back to their bracketed source while warped.
+    """
+
+    mocker.patch.object(renpy.warp, "is_warped", return_value=True)
+    scope = {
+        "known": "Eileen",
+        "stats": None,
+        "data": {},
+        "items": [],
+        "zero": 0,
+        "greeting": "Hi [missing]",
+    }
+
+    assert substitutions.interpolate("Hello, [player_name]!", scope) == "Hello, [player_name]!"
+    assert (
+        substitutions.interpolate("[known] met [unknown] ([stats.hp:.1f])", scope)
+        == "Eileen met [unknown] ([stats.hp:.1f])"
+    )
+    assert substitutions.interpolate("[data['k']] [items[0]]", scope) == "[data['k']] [items[0]]"
+    assert substitutions.interpolate("[stats:.1f] [1 / zero]", scope) == "[stats:.1f] [1 / zero]"
+    assert substitutions.interpolate("[missing=]", scope) == "[missing=]"
+    assert substitutions.interpolate("[greeting!i]", scope) == "Hi [missing]"
+
+    text, did_sub = substitutions.substitute("Hello, [missing]!", {}, translate=False)
+    assert (text, did_sub) == ("Hello, [missing]!", True)
+
+    lit, lit_did_sub = substitutions.substitute("Hello [[literal]!", {}, translate=False)
+    assert (lit, lit_did_sub) == ("Hello [literal]!", True)
+    plain, plain_did_sub = substitutions.substitute("Hello!", {}, translate=False)
+    assert (plain, plain_did_sub) == ("Hello!", False)
+
+    assert substitutions.interpolate("[missing:]", {}) == "[missing:]"
+
+
+@pytest.mark.usefixtures("substitution_config")
+def test_warped_fallback_with_legacy_interpolation(mocker):
+    """
+    Missing names also fall back when ``config.interpolate_exprs`` is False.
+    """
+
+    mocker.patch.object(renpy.config, "interpolate_exprs", False)
+    mocker.patch.object(renpy.warp, "is_warped", return_value=True)
+
+    assert substitutions.interpolate("Hello, [player_name]!", {}) == "Hello, [player_name]!"
+
+
+@pytest.mark.usefixtures("substitution_config")
+@pytest.mark.parametrize("text", ["[]", "[1 +]", "[x!]"])
+def test_warped_still_raises_on_syntax_errors(mocker, text):
+    """
+    Malformed interpolation syntax still raises while warped.
+    """
+
+    mocker.patch.object(renpy.warp, "is_warped", return_value=True)
+
+    with pytest.raises((ValueError, SyntaxError)):
+        substitutions.interpolate(text, {})
+
+
+@pytest.mark.usefixtures("substitution_config")
+def test_warped_still_raises_on_substitution_loop(mocker):
+    """
+    Self-referential ``!i`` substitutions still raise while warped.
+    """
+
+    mocker.patch.object(renpy.warp, "is_warped", return_value=True)
+
+    with pytest.raises(ValueError, match="refers to itself in a loop"):
+        substitutions.interpolate("[loop!i]", {"loop": "[loop!i]"})
+
+
+@pytest.mark.usefixtures("substitution_config")
+def test_warped_fallback_escapes_braces(mocker):
+    """Fallback expressions containing braces are escaped so they are not parsed as text tags."""
+
+    mocker.patch.object(renpy.warp, "is_warped", return_value=True)
+
+    assert substitutions.interpolate('[missing_dict[{"a": 1}]]', {}) == '[missing_dict[{{"a": 1}]]'

@@ -217,6 +217,9 @@ def compile_event(key, keydown):
 event_cache = {}
 keyup_cache = {}
 
+# Set by renpy.debugger during run_to_line.
+debugger_skip = False
+
 
 def init_keymap():
     """
@@ -823,6 +826,14 @@ class SayBehavior(renpy.display.layout.Null):
                         raise renpy.display.core.IgnoreEvent()
 
                 return True
+
+        if debugger_skip:
+            if ev.type == renpy.display.core.TIMEEVENT:
+                if ev.modal:
+                    return None
+                return True
+            renpy.game.interface.timeout(0)
+            return None
 
         skip_delay = renpy.config.skip_delay / 1000.0
 

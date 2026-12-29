@@ -440,9 +440,6 @@ def run(*args, **kwargs):
         interface.error(_("Could not run [installer.install_args!r]:\n[installer.install_error]"))
 
 
-_renpy = renpy
-
-
 def manifest(url, renpy=False, insecure=False):
     """
     Executes the manifest at `url`.
@@ -472,7 +469,7 @@ def manifest(url, renpy=False, insecure=False):
         with open(_path("temp:manifest.py.mldsa"), "rb") as f:
             sig = f.read()
 
-        with _renpy.exports.open_file("renpy_mldsa_public.pem") as f:
+        with open(_path("renpy:launcher/game/okapy_mldsa_public.pem"), "rb") as f:
             key_pem = f.read()
 
         if not signature.verify(manifest, key_pem, lambda: sig):

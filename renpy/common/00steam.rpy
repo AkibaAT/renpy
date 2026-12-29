@@ -1046,10 +1046,17 @@ init -1499 python in achievement:
             config.needs_redraw_callbacks.append(steam.overlay_needs_present)
             steam.set_overlay_notification_position(steam.POSITION_TOP_RIGHT)
 
-            if steamapi.SteamUtils().IsSteamInBigPictureMode():
+            utils = steamapi.SteamUtils()
+
+            if utils.IsSteamInBigPictureMode():
                 config.variants.insert(0, "steam_big_picture")
 
-            if steamapi.SteamUtils().IsSteamRunningOnSteamDeck():
+            if hasattr(utils, "IsRunningOnSteamHardware") and hasattr(steamapi, "k_ESteamHardwareTypeSteamDeck"):
+                is_steam_deck = utils.IsRunningOnSteamHardware().value == steamapi.k_ESteamHardwareTypeSteamDeck.value
+            else:
+                is_steam_deck = utils.IsSteamRunningOnSteamDeck()
+
+            if is_steam_deck:
                 config.variants.insert(0, "steam_deck")
 
                 if "large" in config.variants:

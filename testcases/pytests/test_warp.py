@@ -16,6 +16,21 @@ from renpy import ast, character, warp
 ################################################################################
 
 
+def make_chain(mocker, *names):
+    """
+    Links a node for each name, and returns the nodes.
+    """
+
+    nodes = [ast.Pass(("game/warp.rpy", i)) for i, _name in enumerate(names, 1)]
+
+    for node, name, after in zip(nodes, names, [*nodes[1:], None]):
+        node.name = name
+        node.next = after
+
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(namemap=dict(zip(names, nodes))))
+    return nodes
+
+
 @pytest.fixture
 def warp_context(mocker):
     """
@@ -445,12 +460,15 @@ def test_warp_lands_on_first_statement_of_line(mocker, warp_context):
     too_far.next = None
 
     nodes = [translate, clear, after, end, too_far]
-    mocker.patch.object(renpy.game, "script", SimpleNamespace(namemap={node: node for node in nodes}))
+    script = SimpleNamespace(namemap={node: node for node in nodes}, file_stmts={"game/warp.rpy": nodes})
+    mocker.patch.object(renpy.game, "script", script)
     mocker.patch.object(renpy.config, "developer", True)
     mocker.patch.object(renpy.game, "after_rollback", False)
     mocker.patch.object(renpy.exports, "block_rollback")
     mocker.patch.object(warp, "reconstruct")
     mocker.patch.object(warp, "warp_spec", "warp.rpy:5")
+    mocker.patch.object(warp, "finish_animations")
+    mocker.patch.object(renpy.livereload.catchup, "record_warp")
     warp_context.goto_label = mocker.Mock()
     warp_context.come_from = mocker.Mock()
 
@@ -458,3 +476,131 @@ def test_warp_lands_on_first_statement_of_line(mocker, warp_context):
         warp.warp()
 
     warp_context.goto_label.assert_called_once_with(translate.name)
+
+
+################################################################################
+# Replay and path mending
+################################################################################
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("a = 1", True),
+        ("a = b = [1, {'c': None}]\na += [2]", True),
+        ("a = {1, 2}\na -= {1}", True),
+        ("a = [1]\na += 2", False),
+        ("a = [1]\na -= [1]", False),
+        ("a = 'hi'\na -= 'i'", False),
+        ("a = {1}\na += {2}", False),
+        ("a = 1\na += 'x'", False),
+        ("a = b", False),
+        ("a = f()", False),
+        ("a.b = 1", False),
+        ("a[0] = 1", False),
+        ("f()", False),
+        ("a = 1\nf()", False),
+        ("a = {[]: 1}", False),
+        ("a =", False),
+    ],
+)
+def test_assigns_literals_only(mocker, source, expected):
+    """
+    Literal assignments and augmented assignments are allowed; calls,
+    attribute or index mutations, and non-literal expressions are rejected.
+    """
+
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(record_pycode=False))
+    mocker.patch.object(renpy.pyanalysis, "constants", set())
+    node = ast.Python(("game/warp.rpy", 1), source)
+    assert warp.assigns_literals(node) is expected
+
+
+def test_assigns_literals_rejects_non_default_store(mocker):
+    """assigns_literals rejects statements targeting non-default stores."""
+
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(record_pycode=False))
+    node = ast.Python(("game/warp.rpy", 1), "seen = True", store="store.persistent")
+    assert warp.assigns_literals(node) is False
+
+
+def test_assigns_literals_rejects_reserved_constant_and_substore(mocker):
+    """assigns_literals rejects private, reserved, constant, and substore targets."""
+
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(record_pycode=False))
+    mocker.patch.object(renpy.pyanalysis, "constants", {"CONST"})
+    substore = renpy.python.StoreModule(renpy.python.StoreDict())
+    mocker.patch.dict(renpy.store.__dict__, {"sub": substore}, clear=False)
+
+    for src in ("_priv = 1", "config = 1", "CONST = 1", "sub = 1"):
+        node = ast.Python(("game/warp.rpy", 1), src)
+        assert warp.assigns_literals(node) is False
+
+
+def test_checkpoints_are_between_statements(mocker, warp_context):
+    """
+    A checkpoint sees the context from before the warp, and none is made inside of a translation block.
+    """
+
+    original, _ = make_say(None, "original")
+    selected, _ = make_say(None, "selected")
+    end = ast.EndTranslate(("game/warp.rpy", 4))
+    end.name = "end"
+    source = ast.Translate(("game/warp.rpy", 1), "warp_test", None, [original])
+    translated = ast.Translate(("game/tl/warp.rpy", 1), "warp_test", "warp", [selected])
+    source.name = "source"
+    translated.name = "translated"
+    source.chain(end)
+    translated.chain(end)
+    before, after = make_chain(mocker, "before", "after")
+    install_translation(mocker, source, translated)
+    mocker.patch.object(ast, "eval_who", return_value=mocker.Mock(warp=True, record_say=True, statement_name="say"))
+    mocker.patch.object(warp, "CHECKPOINT_INTERVAL", -1)
+    seen = []
+
+    def checkpoint(count):
+        seen.append((count, warp_context.current))
+
+    warp.reconstruct([before, source, original, end, after], checkpoint)
+    assert seen == [(0, "original"), (1, "original"), (4, "original")]
+
+
+def test_mended_path_includes_added_statements(mocker):
+    """
+    A path gains the statements added between its own.
+    """
+
+    a, b, c, d, target = make_chain(mocker, "a", "b", "c", "d", "target")
+    assert warp.mend_path([a, d], target, {"b", "c"}) == [a, b, c, d]
+
+
+def test_path_through_other_statements_is_not_mended(mocker):
+    """
+    Only added statements can join a path.
+    """
+
+    a, _b, c, target = make_chain(mocker, "a", "b", "c", "target")
+    assert warp.mend_path([a, c], target, set()) is None
+
+
+def test_find_path_stops_before_repeating_cycle_node(mocker):
+    """
+    Cycles stop before appending the repeated node.
+    """
+
+    a, b = make_chain(mocker, "a", "b")
+    mocker.patch.object(warp, "get_predecessors", return_value={b.filename: {b.name: a, a.name: b}})
+    assert warp.find_path(b) == [a]
+
+
+def test_followers_does_not_fall_through_jump_expression(mocker):
+    """
+    A dynamic jump expression never falls through to the statement after it.
+    """
+
+    jump = ast.Jump(("game/warp.rpy", 1), "target_var", expression=True)
+    after = ast.Pass(("game/warp.rpy", 2))
+    jump.chain(after)
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(namemap={}))
+
+    assert list(warp.followers(jump)) == []

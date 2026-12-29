@@ -34,7 +34,7 @@ init python:
     JDK_REQUIREMENT = 42
 
     NO_RAPT_TEXT = _("To build Android packages, please download RAPT, unzip it, and place it into the Ren'Py directory. Then restart the Ren'Py launcher.")
-    NO_SDK_TEXT = _("RAPT has been installed, but you'll need to install the Android SDK before you can build Android packages. Choose Install SDK to do this.")
+    NO_SDK_TEXT = _("RAPT has been installed, but you'll need to install the JDK and Android SDK before you can build Android packages. Choose Install SDK to do this.")
     NO_KEY_TEXT = _("RAPT has been installed, but a key hasn't been configured. Please generate new keys, or copy android.keystore and bundle.keystore to the base directory.")
     NO_CONFIG_TEXT = _("The current project has not been configured. Use \"Configure\" to configure it before building.")
     NO_BUNDLE_TEXT = _("Please select if you want a Play Bundle (for Google Play), or a Universal APK (for sideloading and other app stores).")
@@ -44,7 +44,7 @@ init python:
     TABLET_TEXT = _("Attempts to emulate an Android tablet.\n\nTouch input is emulated through the mouse, but only when the button is held down. Escape is mapped to the menu button, and PageUp is mapped to the back button.")
     OUYA_TEXT = _("Attempts to emulate a television-based Android console.\n\nController input is mapped to the arrow keys, Enter is mapped to the select button, Escape is mapped to the menu button, and PageUp is mapped to the back button.")
 
-    INSTALL_SDK_TEXT = _("Downloads and installs the Android SDK and supporting packages.")
+    INSTALL_SDK_TEXT = _("Downloads and installs the Java Development Kit (JDK) and Android SDK.")
     GENERATE_KEYS_TEXT = _("Generates the keys required to sign the package.")
     CONFIGURE_TEXT = _("Configures the package name, version, and other information about this project.")
     BUILD_TEXT = _("Builds the Android package.")
@@ -98,7 +98,7 @@ init python:
         rapt.plat.renpy = True
         rapt.plat.translate = __
 
-        JDK_REQUIREMENT = rapt.plat.jdk_requirement
+        JDK_REQUIREMENT = getattr(rapt.plat, "jdk_requirement", JDK_REQUIREMENT)
 
     else:
         rapt = None

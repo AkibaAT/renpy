@@ -1,0 +1,835 @@
+name: Build Oka'Py Engine
+
+on:
+  schedule:
+    - cron: '23 2 * * *'  # GitHub delays runs at the full hour.
+  workflow_dispatch:
+    inputs:
+      nightly:
+        description: 'Build as nightly (ignored on version branches and tags)'
+        type: boolean
+        default: false
+  push:
+    branches:
+      - 'okapy/*'  # One branch for each Ren'Py version.
+    tags:
+      - 'v*'  # Only tags are published as releases.
+
+permissions:
+  contents: read
+
+env:
+  OKAPY_OFFICIAL_BUILD: "true"
+  NOPULL: "1"  # Prevent nightly/git.sh from changing branches.
+
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  info:
+    name: Build info
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      renpy_build: ${{ steps.info.outputs.renpy_build }}
+      version: ${{ steps.info.outputs.version }}
+      channel: ${{ steps.info.outputs.channel }}
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0  # Finds the branch a tag is on.
+        filter: tree:0
+        persist-credentials: false
+
+    - name: Determine build info
+      id: info
+      run: |
+        python3 -I renpy/versions.py
+        VERSION=$(grep "^version = " renpy/vc_version.py | cut -d"'" -f2)
+        SEMVER=${VERSION%.*}
+        CHANNEL=""
+
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+
+        # Version branches have the same name in both repositories.
+        case "$GITHUB_REF" in
+          refs/tags/*)
+            RENPY_BUILD_REF="refs/heads/okapy/$SEMVER"
+
+            if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+              fail "Tag $GITHUB_REF_NAME contains Ren'Py $VERSION."
+            elif ! git merge-base --is-ancestor HEAD "origin/okapy/$SEMVER"; then
+              fail "Tag $GITHUB_REF_NAME isn't on okapy/$SEMVER."
+            fi
+
+            # Only the newest version is offered as an update.
+            NEWEST=$(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin/okapy/ |
+              awk '/^okapy\/[0-9]+[.][0-9]+[.][0-9]+$/' | sort -V | tail -n 1)
+
+            if [[ "$NEWEST" == "okapy/$SEMVER" ]]; then
+              CHANNEL=Release
+            else
+              CHANNEL=Version
+            fi
+            ;;
+
+          refs/heads/okapy/*)
+            RENPY_BUILD_REF=$GITHUB_REF
+
+            if [[ "$GITHUB_REF_NAME" != "okapy/$SEMVER" ]]; then
+              fail "Branch $GITHUB_REF_NAME contains Ren'Py $VERSION."
+            fi
+            ;;
+
+          *)
+            RENPY_BUILD_REF=refs/heads/development
+
+            if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+              CHANNEL=Nightly
+            elif [[ "$NIGHTLY" == "true" ]]; then
+              if [[ "$GITHUB_REF" != "refs/heads/development" ]]; then
+                fail "Nightly builds may only be dispatched from refs/heads/development (got $GITHUB_REF)."
+              fi
+              CHANNEL=Nightly
+            fi
+            ;;
+        esac
+
+        RENPY_BUILD=$(git ls-remote https://github.com/AkibaAT/renpy-build.git "$RENPY_BUILD_REF" | cut -f 1)
+
+        if [[ -z "$RENPY_BUILD" ]]; then
+          fail "AkibaAT/renpy-build has no ${RENPY_BUILD_REF#refs/*/}."
+        fi
+
+        {
+          echo "renpy_build=$RENPY_BUILD"
+          echo "version=$VERSION"
+          echo "channel=$CHANNEL"
+        } | tee -a "$GITHUB_OUTPUT"
+      env:
+        NIGHTLY: ${{ inputs.nightly }}
+
+  tests:
+    name: Tests
+    needs: info
+    uses: ./.github/workflows/test.yml
+
+  linux-x86:
+    name: Linux x86_64
+    needs: info
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: linux-x86
+        steam: 'true'
+        op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+
+    - name: Build Linux x86_64
+      working-directory: renpy-build
+      run: ./build.sh --platforms linux --archs x86_64
+
+    - name: Package artifacts
+      run: |
+        tar -czvf lib-linux-x86_64.tar.gz -C renpy-build/renpy/lib py3-linux-x86_64
+        # The shared Python library sets site.renpy_build_official.
+        (cd renpy-build/renpy/lib && tar -czvf ../../../lib-python.tar.gz python3.*)
+        tar -czvf launcher-scripts.tar.gz -C renpy-build/renpy renpy.sh
+
+    - name: Upload lib artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: lib-linux-x86_64
+        path: lib-linux-x86_64.tar.gz
+        retention-days: 1
+
+    - name: Upload shared Python lib
+      uses: actions/upload-artifact@v7
+      with:
+        name: lib-python
+        path: lib-python.tar.gz
+        retention-days: 1
+
+    - name: Upload launcher scripts
+      uses: actions/upload-artifact@v7
+      with:
+        name: launcher-scripts
+        path: launcher-scripts.tar.gz
+        retention-days: 1
+
+  linux-arm:
+    name: Linux ARM64
+    needs: info
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: linux-arm
+        steam: 'true'
+        op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+
+    - name: Build Linux ARM64
+      working-directory: renpy-build
+      run: ./build.sh --platforms linux --archs aarch64
+
+    - name: Package artifacts
+      run: tar -czvf lib-linux-aarch64.tar.gz -C renpy-build/renpy/lib py3-linux-aarch64
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: lib-linux-aarch64
+        path: lib-linux-aarch64.tar.gz
+        retention-days: 1
+
+  windows:
+    name: Windows x86_64
+    needs: info
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: windows
+        steam: 'true'
+        op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        sdk-cache-version: 'cubism-5-r.4.1-angle-2026-12-06'
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/angle-x64-2026-12-06.zip
+
+    - name: Cache LLVM-MinGW archive
+      uses: actions/cache@v6
+      with:
+        path: renpy-build/tmp/tars/llvm-mingw-*.tar.xz
+        key: llvm-mingw-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Download ANGLE
+      run: |
+        if [ ! -f renpy-build/tars/angle-x64-2026-12-06.zip ]; then
+          curl -fsSL --retry 3 -o renpy-build/tars/angle-x64-2026-12-06.zip \
+            https://github.com/mmozeiko/build-angle/releases/download/2026-12-06/angle-x64-2026-12-06.zip
+        fi
+        echo "ed7163430c3bc131ff1bd25c52f5b29bd3283b32c5e42f3811633cd9ba2a6a68  renpy-build/tars/angle-x64-2026-12-06.zip" | sha256sum -c -
+
+    - name: Build Windows
+      working-directory: renpy-build
+      run: ./build.sh --platforms windows --archs x86_64
+
+    - name: Package artifacts
+      run: |
+        tar -czvf lib-windows-x86_64.tar.gz -C renpy-build/renpy/lib py3-windows-x86_64
+        cp renpy-build/renpy/7z.sfx 7z.sfx
+
+    - name: Upload lib artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: lib-windows-x86_64
+        path: lib-windows-x86_64.tar.gz
+        retention-days: 1
+
+    - name: Upload 7z.sfx
+      uses: actions/upload-artifact@v7
+      with:
+        name: 7z-sfx
+        path: 7z.sfx
+        retention-days: 1
+
+  web:
+    name: Web
+    needs: info
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: web
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+
+    - name: Build Web
+      working-directory: renpy-build
+      run: ./build.sh --platforms web --archs wasm
+
+    - name: Package artifacts
+      run: tar -czvf web.tar.gz -C renpy-build/renpy web
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: web
+        path: web.tar.gz
+        retention-days: 1
+
+  # Android NDK only provides x86_64 Linux binaries.
+  android:
+    name: Android
+    needs: info
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: android
+        sdk-cache-version: 'cubism-5-r.4.1-ndk-r29'
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+          renpy-build/tars/android-ndk-r29-linux.zip
+
+    - name: Cache Android sysroot
+      uses: actions/cache@v6
+      with:
+        path: renpy-build/tmp/cross.android
+        key: android-sysroot-${{ hashFiles('renpy-build/tasks/toolchain.py') }}
+
+    - name: Download Android NDK
+      run: |
+        if [ ! -f renpy-build/tars/android-ndk-r29-linux.zip ]; then
+          curl -fsSL --retry 3 -o renpy-build/tars/android-ndk-r29-linux.zip \
+            https://dl.google.com/android/repository/android-ndk-r29-linux.zip
+        fi
+        echo "4abbbcdc842f3d4879206e9695d52709603e52dd68d3c1fff04b3b5e7a308ecf  renpy-build/tars/android-ndk-r29-linux.zip" | sha256sum -c -
+
+    - name: Build Android
+      working-directory: renpy-build
+      run: ./build.sh --platforms android
+
+    - name: Package artifacts
+      run: tar -czvf rapt.tar.gz -C renpy-build/renpy rapt
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: rapt
+        path: rapt.tar.gz
+        retention-days: 1
+
+  macos:
+    name: macOS
+    needs: info
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: macos
+        steam: 'true'
+        op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+
+    - name: Download macOS SDK from 1Password
+      run: |
+        mkdir -p renpy-build/tars
+        op read "op://renpy/MacOSX12.3.sdk.tar/MacOSX12.3.sdk.tar.bz2" --out-file renpy-build/tars/MacOSX12.3.sdk.tar.bz2
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Build macOS
+      working-directory: renpy-build
+      run: ./build.sh --platforms mac
+
+    - name: Package artifacts
+      run: tar -czvf lib-mac-universal.tar.gz -C renpy-build/renpy/lib py3-mac-universal
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: lib-mac-universal
+        path: lib-mac-universal.tar.gz
+        retention-days: 1
+
+  ios:
+    name: iOS
+    needs: info
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-checkout
+        sparse-checkout: .github/actions/setup-build
+        persist-credentials: false
+
+    - uses: ./renpy-checkout/.github/actions/setup-build
+      with:
+        renpy-build-ref: ${{ needs.info.outputs.renpy_build }}
+        platform: ios
+        install-op: 'true'
+        sdk-cache-paths: |
+          renpy-build/tars/CubismSdkForNative-5-r.4.1.zip
+
+    - name: Download iOS SDKs from 1Password
+      run: |
+        mkdir -p renpy-build/tars
+        op read "op://renpy/iPhoneOS27.1.sdk.tar/iPhoneOS27.1.sdk.tar.gz" --out-file renpy-build/tars/iPhoneOS.sdk.tar.gz
+        op read "op://renpy/iPhoneSimulator27.1.sdk.tar/iPhoneSimulator27.1.sdk.tar.gz" --out-file renpy-build/tars/iPhoneSimulator.sdk.tar.gz
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Build iOS
+      working-directory: renpy-build
+      run: ./build.sh --platforms ios
+
+    - name: Package artifacts
+      run: tar -czvf renios.tar.gz -C renpy-build/renpy renios
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: renios
+        path: renios.tar.gz
+        retention-days: 1
+
+  release:
+    name: Create Release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    needs: [info, tests, linux-x86, linux-arm, windows, web, android, macos, ios]
+    permissions:
+      contents: write
+
+    env:
+      VERSION: ${{ needs.info.outputs.version }}
+      CHANNEL: ${{ needs.info.outputs.channel }}
+      NIGHTLY_FLAG: ${{ needs.info.outputs.channel == 'Nightly' && '--nightly' || '' }}
+
+    # All published channels share channels.json on the update server; dry-runs don't contend for it.
+    concurrency:
+      group: ${{ needs.info.outputs.channel != '' && 'publish' || format('dry-run-{0}', github.run_id) }}
+      queue: max
+
+    steps:
+    - name: Checkout renpy-build
+      uses: actions/checkout@v7
+      with:
+        repository: AkibaAT/renpy-build
+        path: renpy-build
+        ref: ${{ needs.info.outputs.renpy_build }}
+        persist-credentials: false
+
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        path: renpy-build/renpy
+        submodules: recursive
+        fetch-depth: 100  # Need commit history for version generation (YYMMDDCC).
+        persist-credentials: false
+
+    - name: Download all artifacts
+      uses: actions/download-artifact@v8
+      with:
+        path: artifacts
+
+    - name: Restore lib directories
+      run: |
+        mkdir -p renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-linux-x86_64/lib-linux-x86_64.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-linux-aarch64/lib-linux-aarch64.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-windows-x86_64/lib-windows-x86_64.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/lib-mac-universal/lib-mac-universal.tar.gz -C renpy-build/renpy/lib
+        # Restore the shared Python library.
+        tar -xzvf artifacts/lib-python/lib-python.tar.gz -C renpy-build/renpy/lib
+        tar -xzvf artifacts/web/web.tar.gz -C renpy-build/renpy
+        tar -xzvf artifacts/rapt/rapt.tar.gz -C renpy-build/renpy
+        tar -xzvf artifacts/renios/renios.tar.gz -C renpy-build/renpy
+
+    - name: Restore build artifacts
+      working-directory: renpy-build/renpy
+      run: |
+        tar -xzvf ../../artifacts/launcher-scripts/launcher-scripts.tar.gz
+        cp ../../artifacts/7z-sfx/7z.sfx 7z.sfx
+
+    - name: Generate version
+      working-directory: renpy-build/renpy
+      run: |
+        ./lib/py3-linux-x86_64/python -m renpy.versions $NIGHTLY_FLAG
+        grep -Fx "version = '$VERSION'" renpy/vc_version.py
+
+    - name: Generate style data
+      working-directory: renpy-build/renpy
+      run: ./lib/py3-linux-x86_64/python scripts/generate_styles.py
+
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v10.4.2
+
+    - name: Build documentation
+      working-directory: renpy-build/renpy
+      run: |
+        uv sync --no-build --no-install-project
+        mkdir -p sphinx/source/inc
+        (cd sphinx && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ../renpy.sh .)
+        rm -Rf doc/_images doc/_static
+        (cd sphinx && RENPY_NO_FIGURES=1 ../.venv/bin/sphinx-build -E -a source ../doc)
+        rm -Rf doc/_static/fonts
+        (cd sphinx && ../.venv/bin/python checks.py)
+
+    - name: Install 1Password CLI
+      if: needs.info.outputs.channel != ''
+      uses: 1password/install-cli-action@v4
+
+    - name: Download signing keys from 1Password
+      if: needs.info.outputs.channel != ''
+      run: |
+        umask 077
+        op read "op://renpy/update.pem/update.pem" --out-file renpy-build/renpy/update.pem
+        op read "op://renpy/update_mldsa.pem/update_mldsa.pem" --out-file renpy-build/renpy/update_mldsa.pem
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Verify public update keys
+      if: needs.info.outputs.channel != ''
+      working-directory: renpy-build/renpy
+      run: |
+        ./lib/py3-linux-x86_64/python -c "
+        from pathlib import Path
+        import renpy.ecsign
+        import renpy.mldsakey
+
+        expected_ecdsa = renpy.ecsign.SigningKey.from_pem(Path('update.pem').read_bytes()).verifying_key.to_pem()
+        ecdsa_path = Path('public_key.pem')
+        if not ecdsa_path.exists():
+            raise SystemExit('public_key.pem is missing.')
+        if ecdsa_path.read_bytes() != expected_ecdsa:
+            raise SystemExit('public_key.pem does not match update.pem from 1Password.')
+
+        expected_mldsa = renpy.mldsakey.SigningKey.from_pem(Path('update_mldsa.pem').read_bytes()).verifying_key.to_pem()
+        mldsa_path = Path('public_key_mldsa.pem')
+        if not mldsa_path.exists():
+            raise SystemExit('public_key_mldsa.pem is missing.')
+        if mldsa_path.read_bytes() != expected_mldsa:
+            raise SystemExit('public_key_mldsa.pem does not match update_mldsa.pem from 1Password.')
+        "
+
+    - name: Create SDK distribution
+      working-directory: renpy-build/renpy
+      run: |
+        FAST_FLAG=""
+        if [[ -z "$CHANNEL" ]]; then
+          FAST_FLAG="--fast"
+          # Dry-run builds do not fetch release signing keys, but distribute.py
+          # still requires update keys when build.include_update is enabled.
+          umask 077
+          ./lib/py3-linux-x86_64/python -c "
+        from pathlib import Path
+        import renpy.ecsign
+        import renpy.mldsakey
+        Path('update.pem').write_bytes(renpy.ecsign.SigningKey.generate().to_pem())
+        Path('update_mldsa.pem').write_bytes(renpy.mldsakey.SigningKey.generate().to_pem())
+        "
+        fi
+        ./lib/py3-linux-x86_64/python distribute.py --nosign $FAST_FLAG $NIGHTLY_FLAG
+
+    - name: Clean up signing keys
+      if: always()
+      run: rm -f renpy-build/renpy/update.pem renpy-build/renpy/update_mldsa.pem
+
+    - name: Load update server credentials
+      if: needs.info.outputs.channel != ''
+      run: |
+        umask 077
+        mkdir -p ~/.ssh
+
+        HOST=$(op read "op://renpy/okapy_deploy/host")
+        DEPLOY_PATH=$(op read "op://renpy/okapy_deploy/path")
+        op read "op://renpy/okapy_deploy/private_key" > ~/.ssh/deploy_key
+
+        if [[ -z "$DEPLOY_PATH" || "$DEPLOY_PATH" == "/" || "$DEPLOY_PATH" != /* || "$DEPLOY_PATH" == *$'\n'* || "$DEPLOY_PATH" == *$'\r'* ]]; then
+          echo "::error::Invalid DEPLOY_PATH from 1Password"
+          exit 1
+        fi
+
+        echo "::add-mask::$HOST"
+        echo "::add-mask::$DEPLOY_PATH"
+        echo "DEPLOY_PATH=$DEPLOY_PATH" >> "$GITHUB_ENV"
+
+        HOST_KEY=$(op read "op://renpy/okapy_deploy/host_key")
+        echo "update-server $HOST_KEY" > ~/.ssh/update_server_key
+
+        cat > ~/.ssh/config <<EOF
+        Host update-server
+          HostName $HOST
+          HostKeyAlias update-server
+          User okapy-deploy
+          IdentityFile ~/.ssh/deploy_key
+          IdentitiesOnly yes
+          UserKnownHostsFile ~/.ssh/update_server_key
+          StrictHostKeyChecking yes
+          ConnectTimeout 30
+        EOF
+
+        ssh update-server true
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+    - name: Upload release
+      if: needs.info.outputs.channel != ''
+      working-directory: renpy-build/renpy
+      run: |
+        mapfile -t ASSETS < <(find dl -mindepth 2 -maxdepth 2 -type f \( -name '*.zip' -o -name '*.tar.bz2' -o -name '*.7z.exe' \) ! -name 'android-native-symbols.zip' | sort)
+        if [[ "${#ASSETS[@]}" -eq 0 ]]; then
+          echo "::error::No release assets found in dl/"
+          exit 1
+        fi
+        case "$CHANNEL" in
+          Nightly)
+            RELEASE_TAG=nightly
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              OLD_ASSETS=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+              gh release upload "$RELEASE_TAG" --clobber "${ASSETS[@]}"
+              mapfile -t NEW_NAMES < <(printf '%s\n' "${ASSETS[@]##*/}")
+              while IFS= read -r asset; do
+                if [[ -n "$asset" ]] && ! printf '%s\n' "${NEW_NAMES[@]}" | grep -Fxq "$asset"; then
+                  gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+                fi
+              done <<< "$OLD_ASSETS"
+              AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+              git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
+              gh release edit "$RELEASE_TAG" --title "Oka'Py Nightly Build" --notes "Automated build from commit $GITHUB_SHA" --prerelease
+              exit 0
+            fi
+            AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
+            gh release create "$RELEASE_TAG" --title "Oka'Py Nightly Build" --notes "Automated build from commit $GITHUB_SHA" --prerelease --target "$GITHUB_SHA"
+            ;;
+
+          Release)
+            RELEASE_TAG=$GITHUB_REF_NAME
+            if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              gh release create "$RELEASE_TAG" --verify-tag --title "Oka'Py $VERSION" --notes "Oka'Py release"
+            fi
+            ;;
+
+          Version)
+            RELEASE_TAG=$GITHUB_REF_NAME
+            if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              gh release create "$RELEASE_TAG" --verify-tag --title "Oka'Py $VERSION" --notes "Oka'Py for Ren'Py ${VERSION%.*}" --latest=false
+            fi
+            ;;
+
+          *)
+            echo "::error::Unexpected release channel: $CHANNEL"
+            exit 1
+            ;;
+        esac
+
+        gh release upload "$RELEASE_TAG" --clobber "${ASSETS[@]}"
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Determine update metadata
+      if: needs.info.outputs.channel != ''
+      id: deploy_info
+      run: |
+        mapfile -t VERSION_DIRS < <(find renpy-build/renpy/dl -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
+        if [[ "${#VERSION_DIRS[@]}" -ne 1 || -z "${VERSION_DIRS[0]}" ]]; then
+          echo "::error::Expected exactly one directory in renpy-build/renpy/dl/, found: ${VERSION_DIRS[*]}"
+          exit 1
+        fi
+        VERSION_DIR="${VERSION_DIRS[0]}"
+        DEPLOY_URL="https://okapy-updates.akiba.at"
+
+        if [[ "$CHANNEL" == "Nightly" ]]; then
+          DEPLOY_DIR="nightly/$VERSION_DIR"
+        else
+          DEPLOY_DIR="$VERSION_DIR"
+        fi
+
+        IFS='.' read -ra VERSION_PARTS <<< "${VERSION%%+*}"
+        SPLIT_VERSION="[${VERSION_PARTS[0]:-0}, ${VERSION_PARTS[1]:-0}, ${VERSION_PARTS[2]:-0}, ${VERSION_PARTS[3]:-0}]"
+
+        TIMESTAMP=$(date +%s)
+        PRETTY_VERSION="Oka'Py $VERSION"
+
+        case "$CHANNEL" in
+          Release) DESCRIPTION="The latest stable release of Oka'Py." ;;
+          Nightly) DESCRIPTION="The latest nightly build with the newest features." ;;
+        esac
+
+        {
+          echo "version_dir=$VERSION_DIR"
+          echo "deploy_dir=$DEPLOY_DIR"
+          echo "split_version=$SPLIT_VERSION"
+          echo "url=${DEPLOY_URL}/${DEPLOY_DIR}/updates.json"
+          echo "timestamp=$TIMESTAMP"
+          echo "pretty_version=$PRETTY_VERSION"
+          echo "description=$DESCRIPTION"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Deploy files to update server
+      if: needs.info.outputs.channel != ''
+      run: |
+        DEPLOY_PARENT=$(dirname "$DEPLOY_DIR")
+        DEPLOY_LEAF=$(basename "$DEPLOY_DIR")
+        if [[ "$DEPLOY_PARENT" == "." ]]; then
+          STAGING=".staging-${DEPLOY_LEAF}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          BACKUP=".backup-${DEPLOY_LEAF}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        else
+          STAGING="${DEPLOY_PARENT}/.staging-${DEPLOY_LEAF}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          BACKUP="${DEPLOY_PARENT}/.backup-${DEPLOY_LEAF}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        fi
+        mapfile -t Q_ARGS < <(
+          python3 -c 'import shlex, sys; print("\n".join(shlex.quote(a) for a in sys.argv[1:]))' \
+            "$DEPLOY_PATH" "$DEPLOY_DIR" "$STAGING" "$BACKUP" "$DEPLOY_PARENT" "$CHANNEL"
+        )
+        if [[ "$DEPLOY_PARENT" != "." ]]; then
+          ssh update-server "mkdir -p -- ${Q_ARGS[0]}/${Q_ARGS[4]}"
+        fi
+        if ! rsync -avzs --delete "renpy-build/renpy/dl/$VERSION_DIR/" "update-server:$DEPLOY_PATH/$STAGING/"; then
+          ssh update-server "rm -rf -- ${Q_ARGS[0]}/${Q_ARGS[2]}" || true
+          exit 1
+        fi
+        ssh update-server "sh -s -- ${Q_ARGS[0]} ${Q_ARGS[1]} ${Q_ARGS[2]} ${Q_ARGS[3]} ${Q_ARGS[5]}" <<'EOF'
+        set -eu
+        base="$1"
+        target="$2"
+        staging="$3"
+        backup="$4"
+        channel="$5"
+        if [ -z "$base" ] || [ -z "$target" ] || [ -z "$staging" ] || [ -z "$backup" ]; then
+          echo "Empty deploy argument" >&2
+          exit 1
+        fi
+        if [ -e "$base/$target" ]; then
+          mv "$base/$target" "$base/$backup"
+        fi
+        if ! mv "$base/$staging" "$base/$target"; then
+          rm -rf "$base/$staging"
+          if [ -e "$base/$backup" ]; then
+            mv "$base/$backup" "$base/$target"
+          fi
+          exit 1
+        fi
+        rm -rf "$base/$backup"
+        if [ "$channel" = "Nightly" ] && [ -d "$base/nightly" ]; then
+          find "$base/nightly" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -path "$base/$target" -printf '%T@ %p\n' \
+            | sort -rn \
+            | tail -n +14 \
+            | cut -d' ' -f2- \
+            | while IFS= read -r old; do
+                [ -n "$old" ] && rm -rf -- "$old"
+              done
+        fi
+        EOF
+      env:
+        VERSION_DIR: ${{ steps.deploy_info.outputs.version_dir }}
+        DEPLOY_DIR: ${{ steps.deploy_info.outputs.deploy_dir }}
+
+    # Older versions aren't offered as updates.
+    - name: Update update server channels
+      if: needs.info.outputs.channel == 'Release' || needs.info.outputs.channel == 'Nightly'
+      run: |
+        CHANNELS_FILE=$(mktemp)
+        trap 'rm -f "$CHANNELS_FILE"' EXIT
+
+        Q_BASE=$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$DEPLOY_PATH")
+
+        # Only a missing file counts as an empty list.
+        ssh update-server "sh -s -- $Q_BASE" <<'EOF' > "$CHANNELS_FILE"
+        set -eu
+        if [ -e "$1/channels.json" ]; then cat "$1/channels.json"; else echo '{"releases":[]}'; fi
+        EOF
+
+        UPDATED=$(jq -es --arg channel "$CHANNEL" \
+                     --arg version "$VERSION" \
+                     --argjson split_version "$SPLIT_VERSION" \
+                     --arg url "$URL" \
+                     --argjson timestamp "$TIMESTAMP" \
+                     --arg pretty_version "$PRETTY_VERSION" \
+                     --arg description "$DESCRIPTION" \
+          'if length != 1 or (.[0].releases | type) != "array" then
+            error("Expected one channels document with a releases array")
+          elif any(.[0].releases[]; (.channel | type) != "string") then
+            error("Invalid release channel")
+          else .[0] end
+          | .releases = [.releases[] | select(.channel != $channel)] + [{
+            "channel": $channel,
+            "version": $version,
+            "split_version": $split_version,
+            "url": $url,
+            "timestamp": $timestamp,
+            "pretty_version": $pretty_version,
+            "description": $description
+          }] | .releases |= sort_by(if .channel == "Release" then 0 else 1 end)' \
+          "$CHANNELS_FILE")
+
+        echo "$UPDATED" > "$CHANNELS_FILE"
+
+        ssh update-server "sh -c 'set -eu; cat > \"\$1/channels.json.new\" && chmod 644 \"\$1/channels.json.new\" && mv \"\$1/channels.json.new\" \"\$1/channels.json\"' _ $Q_BASE" < "$CHANNELS_FILE"
+      env:
+        SPLIT_VERSION: ${{ steps.deploy_info.outputs.split_version }}
+        URL: ${{ steps.deploy_info.outputs.url }}
+        TIMESTAMP: ${{ steps.deploy_info.outputs.timestamp }}
+        PRETTY_VERSION: ${{ steps.deploy_info.outputs.pretty_version }}
+        DESCRIPTION: ${{ steps.deploy_info.outputs.description }}
+
+    - name: Clean up deploy SSH credentials
+      if: always()
+      run: rm -f ~/.ssh/deploy_key ~/.ssh/update_server_key ~/.ssh/config

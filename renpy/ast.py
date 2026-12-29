@@ -74,6 +74,7 @@ EARLY_CONFIG = {
     "interface_layer",
     "persistent_callback",
     "init_exception_ignore",
+    "tlid_only_considers_say",
 }
 
 

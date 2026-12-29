@@ -39,6 +39,8 @@ init 1 python in editor:
     import os
     import os.path
 
+    EXTENSIONS_URL = (os.environ.get("OKAPY_EXTENSIONS_URL") or "https://okapy.akiba.at/extensions").rstrip("/")
+
     # Should we set up the editor?
     set_editor = "RENPY_EDIT_PY" not in os.environ
 
@@ -189,35 +191,6 @@ init 1 python in editor:
 
         fei.append(e)
 
-        # Atom.
-        AD = _("Atom is deprecated and its bugs are known for corrupting games, using another editor is recommended.")
-
-        if renpy.windows:
-            dlc = "atom-windows"
-            installed = os.path.exists(os.path.join(config.renpy_base, "atom/atom-windows"))
-        elif renpy.macintosh:
-            dlc = "atom-mac"
-            installed = os.path.exists(os.path.join(config.renpy_base, "atom/Atom.app"))
-        else:
-            dlc = "atom-linux"
-            installed = os.path.exists(os.path.join(config.renpy_base, "atom/atom-linux-" + platform.machine()))
-
-        if not (renpy.arch in [ "aarch64", "armv7l" ]):
-
-            e = FancyEditorInfo(
-                1,
-                _("Atom"),
-                AD,
-                "extension:atom",
-                _("Up to 150 MB download required."),
-                None,
-                deprecated=True,
-                )
-
-            e.installed = e.installed and (installed or 'RENPY_ATOM' in os.environ)
-
-            fei.append(e)
-
         # jEdit - Only present if it exists on system.
         e = FancyEditorInfo(
             2,
@@ -236,13 +209,13 @@ init 1 python in editor:
         fei.append(FancyEditorInfo(
             3,
             _("Visual Studio Code (System)"),
-            _("Uses a copy of Visual Studio Code that you have installed outside of Ren'Py. It's recommended you install the renpy.language-renpy extension to add support for Ren'Py files."),
+            _("Uses a copy of Visual Studio Code that you have installed outside of Ren'Py. It's recommended you install the Oka'Py Visual Studio Code extension to add support for Ren'Py files and debugging."),
             ))
 
         fei.append(FancyEditorInfo(
             3,
             _("VSCodium (System)"),
-            _("Uses a copy of VSCodium that you have installed outside of Ren'Py. It's recommended you install the renpy.language-renpy extension to add support for Ren'Py files."),
+            _("Uses a copy of VSCodium that you have installed outside of Ren'Py. It's recommended you install the Oka'Py Visual Studio Code extension to add support for Ren'Py files and debugging."),
             ))
 
         fei.append(FancyEditorInfo(
@@ -252,7 +225,7 @@ init 1 python in editor:
             None))
 
         for k in editors:
-            if k in [ "Visual Studio Code", "Visual Studio Code (System)", "VSCodium (System)", "Atom", "jEdit", "System Editor", "None" ]:
+            if k in [ "Visual Studio Code", "Visual Studio Code (System)", "VSCodium (System)", "jEdit", "System Editor", "None" ]:
                 continue
 
             fei.append(FancyEditorInfo(
@@ -270,7 +243,7 @@ init 1 python in editor:
         fei.sort(key=lambda e : (e.priority, e.name.lower()))
 
         # If we're in a linux distro or something, assume all editors work.
-        if not updater.can_update():
+        if not updater.can_update(base=config.renpy_base):
             for i in fei:
                 if i.dlc and not i.dlc.startswith("extension:") and not i.deprecated:
                     i.installed = True
@@ -323,7 +296,7 @@ init 1 python in editor:
             if fe.dlc.startswith("extension:"):
                 import installer
                 manifest = fe.dlc.partition(":")[2]
-                renpy.invoke_in_new_context(installer.manifest, "https://www.renpy.org/extensions/{}/{}.py".format(manifest, manifest), renpy=True)
+                renpy.invoke_in_new_context(installer.manifest, "{}/{}/{}.py".format(EXTENSIONS_URL, manifest, manifest), renpy=True)
             else:
                 store.add_dlc(fe.dlc)
 
@@ -550,7 +523,7 @@ init 1 python in editor:
             return False
 
         for i in util.listdir(extensions):
-            if i.lower().startswith("renpy.language-renpy-"):
+            if i.lower().startswith(("renpy.language-renpy-", "okapy.language-renpy-okapy-")):
                 return False
 
         for i in util.listdir(extensions):
@@ -618,14 +591,13 @@ screen editor:
 label reinstall_vscode:
     python hide:
         manifest = "vscode"
-        renpy.invoke_in_new_context(installer.manifest, "https://www.renpy.org/extensions/{}/{}.py".format(manifest, manifest), renpy=True)
+        renpy.invoke_in_new_context(installer.manifest, "{}/{}/{}.py".format(editor.EXTENSIONS_URL, manifest, manifest), renpy=True)
 
     jump editor_preference
 
 label upgrade_vscode_extension:
     python hide:
-        manifest = "vscode"
-        renpy.invoke_in_new_context(installer.manifest, "https://www.renpy.org/extensions/vscode/upgrade_extension.py", renpy=True)
+        renpy.invoke_in_new_context(installer.manifest, "{}/vscode/upgrade_extension.py".format(editor.EXTENSIONS_URL), renpy=True)
 
     jump post_extension_check
 
@@ -641,27 +613,6 @@ label editor_check:
 
     if persistent.editor in persistent.ignore_obsolete_editor:
         jump post_editor_check
-
-    if persistent.editor == "Atom":
-        $ result = interface.choice(
-            _("The Atom text editor is no longer supported by its developers. We suggest switching to Visual Studio Code or another editor."), [
-                ( "select", _("Select editor now.")),
-                ( "ignore", _("Ignore until next launch.")),
-                ( "block", _("Do not ask again.")),
-            ], "select")
-
-    else:
-        jump post_atom_check
-
-    if result == "select":
-        $ renpy.pop_call()
-        jump editor_preference
-
-    elif result == "block":
-        $ persistent.ignore_obsolete_editor.add(persistent.editor)
-
-
-label post_atom_check:
 
     if "luquedaniel.languague-renpy" in persistent.ignore_obsolete_editor:
         jump post_extension_check

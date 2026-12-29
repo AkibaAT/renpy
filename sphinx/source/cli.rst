@@ -182,6 +182,27 @@ These options let you select the file, and choose what is dumped.
 
     Includes names defined in the common directory in the dump.
 
+The following options configure the built-in Debug Adapter Protocol (DAP)
+server:
+
+.. option:: --debug-server
+
+    Starts the built-in Debug Adapter Protocol (DAP) server listening on
+    ``127.0.0.1``. Requires :var:`config.developer` to be True. Only applies
+    to the ``run`` command.
+
+.. option:: --debug-port <port>
+
+    Sets the TCP port for the DAP debug server (defaults to ``5678``). Pass
+    ``0`` to let the operating system choose an ephemeral port. Ignored unless
+    :option:`--debug-server` is also specified.
+
+.. option:: --debug-wait
+
+    Waits for a debug client to connect and send initial breakpoints before
+    starting the game. Ignored unless :option:`--debug-server` is also
+    specified.
+
 .. note::
 
     The CLI may change between different releases. To see the latest commands

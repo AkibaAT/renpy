@@ -41,5 +41,5 @@ init 1 python in ability:
 
 
     # can_update - True if we can update.
-    can_update = updater.can_update() or (store.UPDATE_SIMULATE is not None)
+    can_update = updater.can_update(base=config.renpy_base) or (store.UPDATE_SIMULATE is not None)
 

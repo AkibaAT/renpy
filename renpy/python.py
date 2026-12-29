@@ -904,6 +904,8 @@ class CompileCache:
                     self.new_bytecode_cache | self.warnings,
                 )
                 f.write(zlib.compress(dumps(data), 3))
+
+            self.bytecode_dirty = False
         except Exception:
             pass
 

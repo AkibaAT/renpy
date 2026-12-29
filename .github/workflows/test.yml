@@ -1,0 +1,72 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - development
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/development' }}
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+
+    steps:
+    - name: Checkout renpy
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y \
+          build-essential \
+          libassimp-dev \
+          libavcodec-dev \
+          libavformat-dev \
+          libgl1-mesa-dri \
+          libfreetype-dev \
+          libfribidi-dev \
+          libharfbuzz-dev \
+          libpng-dev \
+          libsdl3-dev \
+          libsdl3-image-dev \
+          libswresample-dev \
+          libswscale-dev \
+          pkg-config \
+          xauth \
+          xvfb
+
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v10.4.2
+
+    - name: Build modules
+      run: |
+        uv sync --no-build
+        .venv/bin/python setup.py build_ext --inplace -j "$(nproc)"
+
+    - name: Compile launcher and lint sample project
+      run: |
+        ./scripts/run-headless.sh --no-build launcher compile
+        ./scripts/run-headless.sh --no-build the_question lint --error-code
+
+    - name: Run warp tests
+      run: ./scripts/run-headless.sh --no-build testcases test warp_property warp_dialogue warp_scenes warp_bubbles --report-detailed
+
+    - name: Lint and check code
+      run: .venv/bin/ruff check renpy/debugger renpy/livereload testcases/pytests/test_audio_audio.py testcases/pytests/test_audio_music.py testcases/pytests/test_debugger_*.py testcases/pytests/test_ecsign.py testcases/pytests/test_livereload*.py testcases/pytests/test_loader.py testcases/pytests/test_remote.py testcases/pytests/test_sl2_slast.py testcases/pytests/test_substitutions.py testcases/pytests/test_translation.py testcases/pytests/test_warp*.py testcases/pytests/test_versions.py testcases/pytests/debugger_harness.py testcases/pytests/livereload_harness.py
+
+    - name: Run tests
+      run: |
+        .venv/bin/pytest -q
+        .venv/bin/pytest scripts/tests -q

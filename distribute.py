@@ -36,6 +36,8 @@ REQUIRED_SDK_FILES = [
     "lib/py3-linux-x86_64/renpy",
     "lib/py3-mac-universal/renpy",
     "lib/py3-windows-x86_64/renpy.exe",
+    "public_key.pem",
+    "public_key_mldsa.pem",
     "renpy.app/Contents/MacOS/renpy",
     "renpy.exe",
     "renpy.py",
@@ -191,7 +193,6 @@ def verify_distribution(destination, version, full_version, fast=False, sign=Fal
             "updates.ecdsa",
             "updates.mldsa",
             "updates.json",
-            "updates.json.sig",
         ])
 
     for fn in expected:
@@ -446,16 +447,6 @@ def main():
 
     print()
     subprocess.check_call(cmd)
-
-    # Sign the update.
-    if not args.fast:
-        subprocess.check_call([
-            "uv",
-            "run",
-            "scripts/sign_update.py",
-            "/home/tom/ab/keys/renpy_private.pem",
-            os.path.join(destination, "updates.json"),
-        ])
 
     # Write 7z.exe.
     sdk = "renpy-{}-sdk".format(args.version)

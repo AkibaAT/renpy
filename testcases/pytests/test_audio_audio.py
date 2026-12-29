@@ -25,6 +25,8 @@ Tests for Channel: parsing partial-playback audio specs such as ``<loop 1.0>musi
 suspend_device and resume_device, which close and reopen the audio device around the mobile background.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 import renpy.audio.audio
@@ -121,3 +123,125 @@ def test_device_functions_need_working_sound(mocker, pcm_ok):
 
     assert suspend.called == pcm_ok
     assert resume.called == pcm_ok
+
+
+@pytest.fixture
+def device(mocker):
+    """
+    Patches renpysound and initializes audio state so tests can inspect
+    open/close calls without touching a real device.
+    """
+
+    audio = renpy.audio.audio
+    sound = mocker.patch.object(audio, "renpysound")
+
+    mocker.patch.object(renpy, "session", {})
+    mocker.patch.object(audio, "periodic_thread_main")
+    mocker.patch.object(renpy.game, "preferences", SimpleNamespace(volumes={}, mute={}))
+    mocker.patch.object(renpy.config, "sound", True)
+    mocker.patch.dict("os.environ")
+
+    for name in ("RENPY_DISABLE_SOUND", "RENPY_SOUND_BUFSIZE"):
+        audio.os.environ.pop(name, None)
+
+    for name in ("device", "periodic_thread", "periodic_thread_quit"):
+        mocker.patch.object(audio, name, getattr(audio, name))
+    for name in ("pcm_ok", "mix_ok"):
+        mocker.patch.object(audio, name, getattr(audio, name, None), create=True)
+
+    channel = SimpleNamespace(
+        _number=0,
+        mixer="music",
+        reset=mocker.Mock(),
+        fadeout=mocker.Mock(),
+        dequeue=mocker.Mock(),
+        unpause=mocker.Mock(),
+        periodic=mocker.Mock(),
+    )
+    mocker.patch.object(audio, "all_channels", [channel])
+
+    audio.init()
+    assert audio.pcm_ok
+    sound.reset_mock()
+    try:
+        yield sound
+    finally:
+        audio.quit()
+
+
+def test_device_stays_open_over_reload(device):
+    """
+    Keeping the device resets channels without closing renpysound, lets
+    the next init() reuse it, and still closes on a normal quit().
+    """
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    device.quit.assert_not_called()
+    audio.all_channels[0].reset.assert_called_once()
+
+    audio.init()
+    device.init.assert_not_called()
+    assert audio.pcm_ok
+
+    audio.quit()
+    device.quit.assert_called_once()
+
+
+def test_kept_device_reopens_with_new_settings(device, mocker):
+    """
+    Changing the sample rate after quit(keep_device=True) forces init() to
+    close and reopen the device with the new rate.
+    """
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    mocker.patch.object(renpy.config, "sound_sample_rate", 12345)
+    audio.init()
+
+    device.quit.assert_called_once()
+    assert device.init.call_args.args[0] == 12345
+
+
+def test_kept_device_closes_when_sound_disabled(device, mocker):
+    """
+    Turning config.sound off before init() closes a kept device instead of
+    leaving it open.
+    """
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    mocker.patch.object(renpy.config, "sound", False)
+    audio.init()
+
+    device.quit.assert_called_once()
+    assert not audio.pcm_ok
+
+
+def test_quitting_while_loading_closes_a_kept_device(device):
+    """
+    A normal quit() while a kept device is still in renpy.session closes the
+    device and drops the session entry.
+    """
+
+    audio = renpy.audio.audio
+
+    audio.quit(keep_device=True)
+    audio.quit()
+
+    device.quit.assert_called_once()
+    assert "_audio_device" not in renpy.session
+
+
+def test_double_keep_device_reload_preserves_audio_device(device):
+    audio = renpy.audio.audio
+    old_device = audio.device
+
+    audio.quit(keep_device=True)
+    audio.quit(keep_device=True)
+
+    device.quit.assert_not_called()
+    assert renpy.session["_audio_device"] == old_device

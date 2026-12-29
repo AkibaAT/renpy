@@ -104,6 +104,40 @@ def test_tlid_includes_non_say_code_when_configured(mocker, translation_environm
     assert first != second
 
 
+def test_tlid_setting_applies_to_files_loaded_later(mocker, tmp_path, translation_environment):
+    """
+    A ``define config.tlid_only_considers_say`` statement applies to files
+    loaded afterwards.
+    """
+
+    mocker.patch.object(renpy.config, "tlid_only_considers_say", True)
+    mocker.patch.object(renpy.config, "basedir", str(tmp_path))
+    mocker.patch.object(renpy.config, "renpy_base", str(tmp_path))
+
+    script = renpy.script.Script.__new__(renpy.script.Script)
+    script.namemap = {}
+    script.key = None
+    script.serial = 0
+    script.record_pycode = True
+    script.all_pycode = []
+    script.all_stmts = None
+    script.file_stmts = {}
+    script.sources = {}
+    script.need_analysis = []
+    script.need_compress = []
+    script.translator = translation.ScriptTranslator()
+    mocker.patch.object(renpy.game, "script", script)
+
+    (tmp_path / "01compat.rpy").write_text("define config.tlid_only_considers_say = False\n")
+    _, statements = script.load_file(str(tmp_path), "01compat.rpy")
+    script.finish_load(statements, [])
+
+    first = create_translation_id("voice first.ogg")
+    second = create_translation_id("voice second.ogg")
+
+    assert first != second
+
+
 GOLDEN_SCRIPT = """\
 label start:
     e "Hello."
@@ -242,3 +276,65 @@ def test_non_string_raises(translator, old):
 
     with pytest.raises(TypeError):
         translator.translate(old)
+
+
+################################################################################
+# translate_string
+################################################################################
+
+
+@pytest.fixture
+def string_translation_environment(mocker):
+    tables = {None: translation.StringTranslator(), "fr": translation.StringTranslator()}
+    preferences = SimpleNamespace(language=None)
+
+    mocker.patch.object(renpy.game, "preferences", preferences)
+    mocker.patch.object(renpy.game, "script", SimpleNamespace(translator=SimpleNamespace(strings=tables)))
+    mocker.patch.object(translation, "update_translations", False)
+
+    return preferences, tables
+
+
+def test_translate_string_prepends_edition_notice_for_license(mocker, string_translation_environment):
+    """
+    Translating renpy.license prepends the edition notice when edition is set.
+    """
+
+    preferences, tables = string_translation_environment
+    license_text = "License text."
+    translated_license = "Texte de licence."
+    tables["fr"].add(license_text, translated_license, None)
+
+    mocker.patch.object(renpy.exports, "license", license_text)
+    mocker.patch.object(renpy, "edition", "Custom")
+    mocker.patch.object(renpy, "website", "https://okapy.example/")
+
+    notice = "Built with {a=https://okapy.example/}Custom Edition{/a} (an unofficial fork of Ren'Py).\n\n"
+
+    assert translation.translate_string(license_text) == notice + license_text
+
+    preferences.language = "fr"
+    assert translation.translate_string(license_text) == notice + translated_license
+
+
+def test_translate_string_empty_string_does_not_match_empty_license(mocker, string_translation_environment):
+    """
+    An empty string is never treated as the license notice.
+    """
+
+    mocker.patch.object(renpy.exports, "license", "")
+    mocker.patch.object(renpy, "edition", "Custom")
+
+    assert translation.translate_string("") == ""
+
+
+def test_translate_string_no_edition_notice_when_edition_is_none(mocker, string_translation_environment):
+    """
+    No edition notice is added when renpy.edition is None.
+    """
+
+    license_text = "License text."
+    mocker.patch.object(renpy.exports, "license", license_text)
+    mocker.patch.object(renpy, "edition", None)
+
+    assert translation.translate_string(license_text) == license_text

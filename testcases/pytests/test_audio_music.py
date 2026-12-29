@@ -20,7 +20,7 @@
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-"""Tests for renpy.audio.music.playable, which finds files in the directories that config.audio_directories adds."""
+"""Tests for audio file lookup and queuing during skipping and live reload."""
 
 from types import SimpleNamespace
 
@@ -85,3 +85,35 @@ def test_file_outside_audio_directories_is_not_playable(playable_channel, filena
     """
 
     assert not renpy.audio.music.playable(filename, "sound")
+
+
+@pytest.mark.parametrize("operation", ["play", "queue"])
+@pytest.mark.parametrize(
+    "skipping, quiet, loop, expected",
+    [
+        (False, False, False, True),
+        (False, True, False, False),
+        (False, True, True, True),
+        (True, False, False, False),
+        (True, False, True, True),
+    ],
+)
+def test_enqueue_during_skip_and_reload(mocker, operation, skipping, quiet, loop, expected):
+    """
+    Both playback paths keep loops but suppress one-shot sounds during a quiet replay or skip.
+    """
+
+    music = renpy.audio.music
+    channel = mocker.Mock()
+    mocker.patch.object(music, "get_channel", return_value=channel)
+    mocker.patch.object(music, "set_pause")
+    mocker.patch.object(music, "get_pause", return_value=False)
+    mocker.patch.object(renpy.game, "context", return_value=SimpleNamespace(init_phase=False))
+    mocker.patch.object(renpy.config, "debug_sound", True)
+    mocker.patch.object(renpy.config, "skip_sounds", True)
+    mocker.patch.object(renpy.config, "skipping", "slow" if skipping else None)
+    mocker.patch.object(renpy.livereload.catchup, "quiet", return_value=quiet)
+
+    getattr(music, operation)("sound.ogg", loop=loop)
+
+    assert channel.enqueue.called is expected

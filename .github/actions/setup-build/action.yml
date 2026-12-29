@@ -1,0 +1,101 @@
+name: Setup build environment
+description: Check out repositories, install build dependencies, and prepare caches and SDKs.
+
+inputs:
+  renpy-build-ref:
+    description: Git ref of AkibaAT/renpy-build to check out.
+    required: true
+  platform:
+    description: Platform key used for cache keys.
+    required: true
+  sdk-cache-paths:
+    description: Paths passed to actions/cache for SDK archives.
+    required: true
+  sdk-cache-version:
+    description: Version tag for SDK cache invalidation (bump when SDK archives change).
+    required: false
+    default: 'cubism-5-r.4.1'
+  steam:
+    description: Whether to download the Steamworks SDK from 1Password.
+    required: false
+    default: 'false'
+  install-op:
+    description: Whether to install the 1Password CLI even if steam is false.
+    required: false
+    default: 'false'
+  op-service-account-token:
+    description: 1Password service account token for downloading the Steamworks SDK.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+  - name: Checkout renpy-build
+    uses: actions/checkout@v7
+    with:
+      repository: AkibaAT/renpy-build
+      path: renpy-build
+      ref: ${{ inputs.renpy-build-ref }}
+      persist-credentials: false
+
+  - name: Checkout renpy
+    uses: actions/checkout@v7
+    with:
+      path: renpy-build/renpy
+      submodules: recursive
+      persist-credentials: false
+
+  - name: Prepare build environment
+    shell: bash
+    working-directory: renpy-build
+    run: |
+      ./prepare.sh
+      echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+  - name: Cache SDKs
+    uses: actions/cache@v6
+    with:
+      path: ${{ inputs.sdk-cache-paths }}
+      key: sdks-${{ inputs.platform }}-${{ inputs.sdk-cache-version }}
+      restore-keys: |
+        sdks-${{ inputs.platform }}-
+
+  - name: Cache ccache
+    uses: actions/cache@v6
+    with:
+      path: ~/.cache/ccache
+      key: ccache-${{ inputs.platform }}-${{ hashFiles('renpy-build/renpy/renpy/**/*.pyx', 'renpy-build/renpy/renpy/**/*.pxd', 'renpy-build/renpy/src/**') }}
+      restore-keys: |
+        ccache-${{ inputs.platform }}-
+
+  - name: Configure ccache
+    shell: bash
+    run: |
+      ccache --set-config=max_size=300M
+      ccache --set-config=compression=true
+      ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+      ccache --zero-stats
+
+  - name: Download Cubism SDK
+    shell: bash
+    run: |
+      mkdir -p renpy-build/tars
+      if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.4.1.zip ]; then
+        curl -fsSL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.4.1.zip \
+          https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.4.1.zip
+      fi
+      echo "b71ec6bafc6578cce3b4cbbaa42a1cb51ae6eb477557932b02d22af957e733c7  renpy-build/tars/CubismSdkForNative-5-r.4.1.zip" | sha256sum -c -
+
+  - name: Install 1Password CLI
+    if: inputs.steam == 'true' || inputs.install-op == 'true'
+    uses: 1password/install-cli-action@v4
+
+  - name: Download Steamworks SDK from 1Password
+    if: inputs.steam == 'true'
+    shell: bash
+    run: |
+      mkdir -p renpy-build/tars
+      op read "op://renpy/steamworks_sdk_165.zip/steamworks_sdk_165.zip" --out-file renpy-build/tars/steamworks_sdk_165.zip
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
