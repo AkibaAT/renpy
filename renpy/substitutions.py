@@ -43,6 +43,13 @@ PARSE_CACHE_MAX_LENGTH = 4096
 # A sentinel indicating that a simple name was not found in the scope.
 NOT_FOUND = object()
 
+# Exceptions raised when interpolating variables that were never initialized.
+FALLBACK_EXCEPTIONS = (NameError, AttributeError, LookupError, TypeError, ValueError, ZeroDivisionError)
+
+
+class _SubstitutionLoopError(ValueError):
+    pass
+
 
 def interpolate(s, scope):
     """
@@ -51,7 +58,12 @@ def interpolate(s, scope):
     f-strings, with a few caveats and additional conversions available.
     """
 
+    return _interpolate(s, scope)[0]
+
+
+def _interpolate(s, scope):
     rv = ""
+    had_fallback = False
 
     for lit, expr, conv, fmt in _cached_parse(s):
         if lit:
@@ -65,52 +77,69 @@ def interpolate(s, scope):
         elif not conv:
             raise ValueError("conversion specifier cannot be empty")
 
+        orig_conv = conv
+        orig_fmt = fmt
         code = expr.strip()
 
         if not code:
             raise ValueError("expected expression")
 
+        debug_prefix = ""
+
         if code[-1] == "=":
-            rv += expr
+            debug_prefix = expr
             code = code[:-1]
 
             if not conv and fmt is None:
                 conv = "r"
 
-        if renpy.config.interpolate_exprs:
-            value = NOT_FOUND
+        try:
+            if renpy.config.interpolate_exprs:
+                value = NOT_FOUND
 
-            # Look up simple names directly, using a single walk of the scope.
-            if SIMPLE_NAME.match(code):
-                try:
-                    value = scope[code]
-                except KeyError:
-                    pass
+                # Look up simple names directly, using a single walk of the scope.
+                if SIMPLE_NAME.match(code):
+                    try:
+                        value = scope[code]
+                    except KeyError:
+                        pass
 
-            if value is NOT_FOUND:
-                try:
-                    value = renpy.python.py_eval(code, {}, scope)
-                except Exception as e:
-                    if renpy.config.interpolate_exprs == "fallback":
-                        try:
-                            value, _ = formatter.get_field(code, (), scope)
-                        except Exception:
-                            raise e
-                    else:
-                        raise
+                if value is NOT_FOUND:
+                    try:
+                        value = renpy.python.py_eval(code, {}, scope)
+                    except Exception as e:
+                        if renpy.config.interpolate_exprs == "fallback":
+                            try:
+                                value, _ = formatter.get_field(code, (), scope)
+                            except Exception:
+                                raise e
+                        else:
+                            raise
 
-        else:
-            value, _ = formatter.get_field(code, (), scope)
+            else:
+                value, _ = formatter.get_field(code, (), scope)
 
-        if conv:
-            value = convert(value, conv, scope)
+            if conv:
+                value = convert(value, conv, scope)
 
-        if fmt is None:
-            fmt = ""
+            if fmt is None:
+                fmt = ""
 
-        rv += format(value, fmt)
+            formatted = format(value, fmt)
+        except _SubstitutionLoopError:
+            raise
+        except FALLBACK_EXCEPTIONS:
+            if not renpy.warp.is_warped():
+                raise
 
-    return rv
+            had_fallback = True
+            suffix = (f"!{orig_conv}" if orig_conv else "") + (f":{orig_fmt}" if orig_fmt is not None else "")
+            rv += f"[{expr}{suffix}]".replace("{", "{{")
+            continue
+
+        rv += debug_prefix + formatted
+
+    return rv, had_fallback
 
 
 @functools.lru_cache(maxsize=PARSE_CACHE_SIZE)
@@ -312,7 +341,7 @@ def convert(value, conv, scope):
         try:
             value = interpolate(value, scope)
         except RecursionError:
-            raise ValueError(f"Substitution {value!r} refers to itself in a loop.")
+            raise _SubstitutionLoopError(f"Substitution {value!r} refers to itself in a loop.")
 
     if "f" in conv:
         if renpy.config.say_menu_text_filter is not None:
@@ -385,13 +414,13 @@ def substitute(s, scope=None, force=False, translate=True):
         variables = collections.ChainMap(*dicts)
 
     try:
-        s = interpolate(s, variables)
+        s, had_fallback = _interpolate(s, variables)
     except Exception:
         if renpy.display.predict.predicting:
             return " ", True
         raise
 
-    return s, (s != old_s)
+    return s, (s != old_s) or had_fallback
 
 
 def ___(s):

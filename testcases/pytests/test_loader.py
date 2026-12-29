@@ -21,10 +21,12 @@
 
 
 """
-Tests for renpy.loader: availability checks for renamed files, and the directories searched when a file is loaded by
-name.
+Tests for renpy.loader: availability checks for renamed files, the directories searched when a file is loaded by
+name, and finding files that change while the game runs.
 """
 
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -257,3 +259,215 @@ def test_compatibility_variable_disables_search(mocker):
 
     assert loader.get_prefixes(tl=False, directory="audio") == ["", "audio/"]
     assert loader.get_prefixes(tl=False, directory="images") == ["", "images/"]
+
+
+################################################################################
+# Autoreload
+################################################################################
+
+
+@pytest.fixture
+def autoreload(mocker, tmp_path):
+    """
+    Runs the autoreload thread against a temporary game directory and returns
+    a helper that waits for a changed file to be queued for reload.
+    """
+
+    script = tmp_path / "a.rpy"
+    script.write_text("label start:\n")
+
+    found = threading.Event()
+    mocker.patch.object(renpy, "autoreload", True)
+    mocker.patch.object(renpy.config, "gamedir", str(tmp_path))
+    mocker.patch.object(renpy.config, "commondir", None)
+    mocker.patch.object(renpy.display, "interface", SimpleNamespace(started=True, post_time_event=found.set))
+    mocker.patch.object(renpy.livereload, "idle_start", 0.0)
+
+    for name in ("auto_mtimes", "auto_directories"):
+        mocker.patch.object(loader, name, {})
+
+    for name in ("needs_autoreload", "auto_quit_flag", "auto_thread", "auto_start_time"):
+        mocker.patch.object(loader, name, getattr(loader, name))
+
+    loader.add_auto(str(script))
+    loader.auto_init()
+
+    try:
+        def wait(path):
+            deadline = time.monotonic() + 10
+            norm_path = str(path).replace("\\", "/")
+
+            while norm_path not in loader.needs_autoreload:
+                assert found.wait(max(deadline - time.monotonic(), 0)), "the change wasn't found"
+                found.clear()
+
+        # The thread has looked through the directory once it's known.
+        scan_deadline = time.monotonic() + 10
+        norm_tmp = str(tmp_path).replace("\\", "/")
+        while norm_tmp not in loader.auto_directories:
+            assert time.monotonic() < scan_deadline, "autoreload thread did not scan directory"
+            time.sleep(0.001)
+
+        yield wait
+    finally:
+        loader.auto_quit()
+
+
+def test_autoreload_finds_an_edited_script(autoreload, tmp_path):
+    """
+    Editing an existing script queues it for autoreload.
+    """
+
+    (tmp_path / "a.rpy").write_text("label start:\n    pass\n")
+    autoreload(tmp_path / "a.rpy")
+
+
+def test_autoreload_finds_a_new_script_in_a_new_directory(autoreload, tmp_path):
+    """
+    Creating a script inside a new subdirectory queues it for autoreload.
+    """
+
+    (tmp_path / "chapters").mkdir()
+    (tmp_path / "chapters" / "b.rpy").write_text("label second:\n")
+    autoreload(tmp_path / "chapters" / "b.rpy")
+
+
+def test_autoreload_waits_for_an_emptied_script_to_be_written(autoreload, tmp_path, mocker):
+    """
+    Some editors truncate a script file before writing the new contents, so
+    autoreload waits for the file to settle instead of reloading it empty.
+    """
+
+    checked = threading.Event()
+    orig_settle = loader.auto_settle
+
+    def tracking_settle(fn):
+        checked.set()
+        orig_settle(fn)
+
+    mocker.patch.object(loader, "auto_settle", tracking_settle)
+
+    script = tmp_path / "a.rpy"
+    script.write_text("")
+    assert checked.wait(5), "autoreload did not inspect the emptied script"
+    assert not loader.needs_autoreload
+
+    script.write_text("label start:\n    pass\n")
+    autoreload(script)
+
+
+def test_auto_check_directory_handles_symlink_cycles(mocker, tmp_path):
+    """
+    A symlink cycle inside a watched directory terminates cleanly instead of
+    raising RecursionError.
+    """
+
+    mocker.patch.object(loader, "auto_directories", {})
+
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    loop = sub / "loop"
+    loop.symlink_to(tmp_path)
+
+    loader.auto_check_directory(str(tmp_path))
+    assert str(tmp_path) in loader.auto_directories
+
+
+def test_auto_check_returns_false_on_stale_snapshot(mocker, tmp_path):
+    """
+    auto_check returns False and does not post a time event when auto_mtimes
+    already caught up before auto_lock was acquired.
+    """
+
+    script = tmp_path / "a.rpy"
+    script.write_text("label start:\n")
+    current = loader.auto_mtime(str(script))
+    interface = SimpleNamespace(post_time_event=mocker.Mock())
+    mocker.patch.object(renpy.display, "interface", interface)
+    mocker.patch.object(loader, "auto_mtimes", {str(script): current})
+    mocker.patch.object(loader, "needs_autoreload", set())
+
+    assert loader.auto_check([(str(script), current - 1.0)], settle=False) is False
+    interface.post_time_event.assert_not_called()
+    assert loader.needs_autoreload == set()
+
+
+def test_only_files_outside_the_common_directory_are_watched(mocker, tmp_path):
+    """
+    Files in commondir are ignored while sibling directories sharing its prefix
+    are still watched.
+    """
+
+    mocker.patch.object(renpy, "autoreload", True)
+    mocker.patch.object(renpy.config, "commondir", str(tmp_path / "common"))
+    mocker.patch.object(loader, "auto_mtimes", {})
+
+    for name in ("common", "common_other"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a.rpy").write_text("")
+        loader.add_auto(str(tmp_path / name / "a.rpy"))
+
+    assert list(loader.auto_mtimes) == [f"{str(tmp_path).replace(chr(92), '/')}/common_other/a.rpy"]
+
+
+def test_auto_list_directory_skips_only_root_cache_and_saves(mocker, tmp_path):
+    gamedir = tmp_path / "game"
+    (gamedir / "saves").mkdir(parents=True)
+    (gamedir / "cache").mkdir()
+    (gamedir / "ui" / "saves").mkdir(parents=True)
+    mocker.patch.object(renpy.config, "gamedir", str(gamedir))
+
+    _scripts, root_dirs = loader.auto_list_directory(str(gamedir))
+    assert str(gamedir / "saves") not in root_dirs
+    assert str(gamedir / "cache") not in root_dirs
+    assert str(gamedir / "ui") in root_dirs
+
+    _scripts, nested_dirs = loader.auto_list_directory(str(gamedir / "ui"))
+    assert str(gamedir / "ui" / "saves") in nested_dirs
+
+
+def test_auto_list_directory_excludes_windows_cache_and_saves(mocker, tmp_path):
+    """auto_list_directory skips cache and saves even when gamedir uses Windows backslashes."""
+
+    gamedir = tmp_path / "game"
+    (gamedir / "cache").mkdir(parents=True)
+    (gamedir / "saves").mkdir(parents=True)
+    (gamedir / "scripts").mkdir(parents=True)
+    (gamedir / "script.rpy").write_text("label start:\n    return\n")
+
+    win_gamedir = str(gamedir).replace("/", "\\")
+    mocker.patch.object(renpy.config, "gamedir", win_gamedir)
+
+    scripts, dirs = loader.auto_list_directory(str(gamedir))
+    assert not any(d.endswith(("/cache", "/saves")) for d in dirs)
+    assert any(d.endswith("/scripts") for d in dirs)
+    assert "script.rpy" in scripts
+
+
+def test_check_file_queues_modified_script_synchronously(mocker, tmp_path):
+    """check_file() synchronously detects a disk mtime change and enqueues it for check_autoreload()."""
+
+    script = tmp_path / "a.rpy"
+    script.write_text("label start:\n")
+    norm = str(script).replace("\\", "/")
+    old_mtime = loader.auto_mtime(norm) - 10.0
+
+    mocker.patch.object(loader, "auto_mtimes", {norm: old_mtime})
+    mocker.patch.object(loader, "needs_autoreload", set())
+
+    assert loader.has_changed(norm) is True
+    assert loader.check_file(norm) is True
+    assert norm in loader.needs_autoreload
+
+
+def test_auto_add_script_respects_blacklist(mocker, tmp_path):
+    """auto_add_script ignores files matching config.autoreload_blacklist."""
+
+    script = tmp_path / "ignore.rpy"
+    script.write_text("label start:\n")
+    mocker.patch.object(renpy.config, "autoreload_blacklist", ["ignore.rpy"])
+    mocker.patch.object(loader, "auto_mtimes", {})
+    mocker.patch.object(loader, "needs_autoreload", set())
+
+    loader.auto_add_script(str(script))
+    assert not loader.needs_autoreload

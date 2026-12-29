@@ -89,6 +89,8 @@ class Persistent(object):
                 continue
 
             del self.__dict__[i]
+            renpy.warp.saved_preview_persistent.pop(i, None)
+            renpy.warp.applied_preview_persistent.pop(i, None)
 
         if progress:
             self._seen_ever.clear()
@@ -454,7 +456,8 @@ def update_task(force_save=False, *, background=True):
 
     global persistent_mtime, pending_save
 
-    need_save = find_changes() or force_save or pending_save
+    with renpy.warp.without_preview_persistent():
+        need_save = find_changes() or force_save or pending_save
     pending_save = need_save
 
     yield
@@ -475,7 +478,8 @@ def update_task(force_save=False, *, background=True):
         if other is None:
             continue
 
-        merge(other)
+        with renpy.warp.without_preview_persistent():
+            merge(other)
 
     with renpy.savelocation.disk_lock:
         persistent_mtime = max(persistent_mtime, mtime)
@@ -528,7 +532,8 @@ def save_task(*, background=True):
     pending_save = True
 
     try:
-        data = dumps(renpy.game.persistent, bad_reduction_name="persistent")
+        with renpy.warp.without_preview_persistent():
+            data = dumps(renpy.game.persistent, bad_reduction_name="persistent")
         yield
         compressed = zlib.compress(data, 3)
         yield

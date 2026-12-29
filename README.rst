@@ -5,6 +5,33 @@ The Ren'Py Visual Novel Engine
 https://www.renpy.org
 
 
+Oka'Py Edition
+==============
+
+**Oka'Py Edition** (https://okapy.akiba.at/) is a fork of Ren'Py focused on
+giving visual novel creators a faster, smoother workflow while staying fully
+compatible with standard Ren'Py projects. Downloads and nightly builds are
+available on `GitHub Releases <https://github.com/AkibaAT/renpy/releases>`_.
+
+What Oka'Py Adds
+----------------
+
+* **Instant script updates (Live Reload):** With autoreload on (``Shift+R``),
+  saving your script updates the running game immediately without restarting or
+  losing your place and choices. Typos show a quick banner in-game instead of
+  kicking you out while you fix them.
+* **Live scene preview as you write (Follow Cursor):** Paired with the
+  `Oka'Py Visual Studio Code extension <https://github.com/AkibaAT/vscode-language-renpy>`_,
+  the game follows your cursor line by line so you can check dialogue,
+  expressions, and staging as you write.
+* **Built-in VS Code debugger:** Pause your game on any line, step through
+  scenes and choices, check or tweak variables on the fly, preview images and
+  layered images, and see what is currently on screen.
+* **Hassle-free Android setup:** Android builds can download and set up Java
+  automatically, so you don't have to hunt down and install the right version
+  yourself.
+
+
 Branches
 ========
 

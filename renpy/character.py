@@ -617,8 +617,11 @@ def display_say(
     if not final:
         advance = False
 
+    debugger_skip = renpy.display.behavior.debugger_skip
+
     if (
         final
+        and (not debugger_skip)
         and (not renpy.game.preferences.skip_unseen)
         and (not renpy.game.context().seen_current(True))
         and renpy.config.skipping == "fast"
@@ -627,7 +630,7 @@ def display_say(
 
     # If we're in fast skipping mode, don't bother with say
     # statements at all.
-    if advance and renpy.config.skipping == "fast":
+    if advance and (debugger_skip or renpy.config.skipping == "fast"):
         for i in renpy.config.fast_skipping_callbacks:
             i()
 
@@ -1414,14 +1417,25 @@ class ADVCharacter(object):
         else:
             images.predict_show(None, image_with_attrs, show=False)
 
+    def eval_dynamic_name(self, who):
+        try:
+            if callable(who):
+                return who(), False
+
+            return renpy.python.py_eval(who), False
+        except renpy.substitutions.FALLBACK_EXCEPTIONS:
+            if not renpy.warp.is_warped():
+                raise
+
+            return (f"[{who}]" if isinstance(who, str) else "<Dynamic>"), True
+
     def __str__(self):
         who = self.name
 
         if self.dynamic:
-            if callable(who):
-                who = who()
-            else:
-                who = renpy.python.py_eval(who)
+            who, is_fallback = self.eval_dynamic_name(who)
+            if is_fallback:
+                return who.replace("{", "{{")
 
         rv = renpy.substitutions.substitute(who)[0]
 
@@ -1568,10 +1582,11 @@ class ADVCharacter(object):
 
             # If dynamic is set, evaluate the name expression.
             if self.dynamic:
-                if callable(who):
-                    who = who()
-                else:
-                    who = renpy.python.py_eval(who)
+                who, is_fallback = self.eval_dynamic_name(who)
+                if is_fallback:
+                    if renpy.config.new_substitutions:
+                        who = who.replace("[", "[[")
+                    who = who.replace("{", "{{")
 
             if who is not None:
                 who = self.prefix_suffix("who", self.who_prefix, who, self.who_suffix)

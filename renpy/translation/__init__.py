@@ -98,9 +98,9 @@ class ScriptTranslator(object):
         # that language.
         self.python = collections.defaultdict(list)
 
-        # A map from filename to a list of additional strings we've found
-        # in that file.
-        self.additional_strings = collections.defaultdict(list)
+        # Nodes that can have additional strings, by filename.
+        self.string_nodes = collections.defaultdict(list)
+        self._additional_strings_cache: dict[str, list[tuple[int, str]]] | None = None
 
         # Scan for languages.
 
@@ -182,8 +182,84 @@ class ScriptTranslator(object):
                     self.chain_worklist.append((n.identifier, n.language))
 
             else:
-                for line in n.get_translation_strings():
-                    self.additional_strings[filename].append(line)
+                if not isinstance(n, renpy.ast.Label):
+                    self.string_nodes[filename].append(n)
+                    self._additional_strings_cache = None
+
+    @property
+    def additional_strings(self) -> dict[str, list[tuple[int, str]]]:
+        """
+        Compatibility view mapping filenames to their additional strings.
+        """
+
+        if self._additional_strings_cache is None:
+            rv = collections.defaultdict(list)
+            for filename in self.string_nodes:
+                rv[filename] = self.get_additional_strings(filename)
+            self._additional_strings_cache = rv
+        return self._additional_strings_cache
+
+    def get_additional_strings(self, filename: str) -> list[tuple[int, str]]:
+        """
+        Returns a file's additional strings, with their lines.
+        """
+
+        return [i for n in self.string_nodes.get(filename, ()) for i in n.get_translation_strings()]
+
+    def forget_translates(self, nodes: list[renpy.ast.Node]):
+        """
+        Removes the translates that take_translates stored.
+        """
+
+        forgotten = {id(i) for i in nodes if i.translation_relevant}
+
+        if not forgotten:
+            return
+
+        filename = renpy.lexer.unelide_filename(nodes[0].filename)
+        filename = os.path.normpath(os.path.abspath(filename))
+
+        if filename in self.file_translates:
+            self.file_translates[filename] = [i for i in self.file_translates[filename] if id(i[1]) not in forgotten]
+
+        if filename in self.string_nodes:
+            self.string_nodes[filename] = [i for i in self.string_nodes[filename] if id(i) not in forgotten]
+            self._additional_strings_cache = None
+
+        for by_language in (self.python, self.block, self.early_block):
+            for language, translates in by_language.items():
+                by_language[language] = [i for i in translates if id(i) not in forgotten]
+
+        forgotten_keys = set()
+        for n in nodes:
+            if not isinstance(n, (renpy.ast.Translate, renpy.ast.TranslateSay)):
+                continue
+
+            if n.language is None:
+                if self.default_translates.get(n.identifier) is n:
+                    del self.default_translates[n.identifier]
+            elif self.language_translates.get((n.identifier, n.language)) is n:
+                del self.language_translates[n.identifier, n.language]
+                forgotten_keys.add((n.identifier, n.language))
+
+        if forgotten_keys and self.chain_worklist:
+            self.chain_worklist = [k for k in self.chain_worklist if k not in forgotten_keys]
+
+    def rechain(self, nodes: list[renpy.ast.Node]):
+        """
+        Chains the translations of nodes again.
+        """
+
+        for n in nodes:
+            if not isinstance(n, (renpy.ast.Translate, renpy.ast.TranslateSay)):
+                continue
+
+            for language in self.languages if n.language is None else (n.language,):
+                if (n.identifier, language) in self.language_translates:
+                    self.chain_worklist.append((n.identifier, language))
+
+        self.chain_worklist = [i for i in dict.fromkeys(self.chain_worklist) if i in self.language_translates]
+        self.chain_translates()
 
     def chain_translates(self):
         """
@@ -288,9 +364,16 @@ def encode_say_string(s):
 
 
 class Restructurer(object):
-    def __init__(self, children):
+    def __init__(self, children, replaced=()):
+        """
+        `replaced`
+            Statements freeing identifiers.
+        """
+
         self.label = None
         self.alternate = None
+
+        self.replaced = {id(i) for i in replaced}
 
         self.preexisting_identifiers = set()
         self.identifiers = set()
@@ -309,10 +392,9 @@ class Restructurer(object):
         if identifier in self.identifiers:
             return True
 
-        if identifier in renpy.game.script.translator.default_translates:
-            return True
+        translate = renpy.game.script.translator.default_translates.get(identifier, None)
 
-        return False
+        return translate is not None and id(translate) not in self.replaced
 
     def unique_identifier(self, label, digest):
         if label is None:
@@ -488,8 +570,8 @@ class Restructurer(object):
         children[:] = new_new_children
 
 
-def restructure(children):
-    Restructurer(children)
+def restructure(children, replaced=()):
+    Restructurer(children, replaced=replaced)
 
 
 ################################################################################
@@ -614,7 +696,12 @@ def translate_string(s, language=Default):  # type (str, str|renpy.object.Sentin
         language = renpy.game.preferences.language
 
     stl = renpy.game.script.translator.strings[language]
-    return stl.translate(s)
+    rv = stl.translate(s)
+
+    if renpy.edition and s and s == renpy.exports.license:
+        return f"Built with {{a={renpy.website}}}{renpy.edition} Edition{{/a}} (an unofficial fork of Ren'Py).\n\n{rv}"
+
+    return rv
 
 
 def write_updated_strings():

@@ -1,0 +1,157 @@
+name: Setup build environment
+description: Check out repositories, install build dependencies, and prepare caches and SDKs.
+
+inputs:
+  renpy-build-ref:
+    description: Git ref of AkibaAT/renpy-build to check out.
+    required: true
+  platform:
+    description: Platform key used for cache keys.
+    required: true
+  sdk-cache-paths:
+    description: Paths passed to actions/cache for SDK archives.
+    required: true
+  sdk-cache-version:
+    description: Version tag for SDK cache invalidation (bump when SDK archives change).
+    required: false
+    default: 'cubism-5-r.6'
+  steam:
+    description: Whether to download the Steamworks SDK from 1Password.
+    required: false
+    default: 'false'
+  install-op:
+    description: Whether to install the 1Password CLI even if steam is false.
+    required: false
+    default: 'false'
+  op-service-account-token:
+    description: 1Password service account token for downloading the Steamworks SDK.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+  - name: Checkout renpy-build
+    uses: actions/checkout@v7
+    with:
+      repository: AkibaAT/renpy-build
+      path: renpy-build
+      ref: ${{ inputs.renpy-build-ref }}
+      persist-credentials: false
+
+  - name: Checkout renpy
+    uses: actions/checkout@v7
+    with:
+      path: renpy-build/renpy
+      submodules: recursive
+      persist-credentials: false
+
+  - name: Prepare build environment
+    shell: bash
+    working-directory: renpy-build
+    run: |
+      ./prepare.sh
+      echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+  - name: Cache SDKs
+    uses: actions/cache@v6
+    with:
+      path: ${{ inputs.sdk-cache-paths }}
+      key: sdks-${{ inputs.platform }}-${{ inputs.sdk-cache-version }}
+      restore-keys: |
+        sdks-${{ inputs.platform }}-
+
+  - name: Cache downloaded source tarballs
+    uses: actions/cache@v6
+    with:
+      path: renpy-build/tmp/tars
+      key: source-tars-${{ inputs.platform }}-${{ hashFiles('renpy-build/tasks/*.py') }}
+
+  - name: Cache built dependencies
+    uses: actions/cache@v6
+    with:
+      # Explicitly allowlist open-source build outputs and dependency task markers;
+      # never cache proprietary SDKs (tmp/host/steam, tmp/cross.mac*, tmp/cross.ios*)
+      # or tasks whose outputs live in renpy/ or tmp/source/ (e.g. unpack-sdl3, rapt, zsync, prism, sevenzip).
+      path: |
+        renpy-build/tmp/host/bin
+        renpy-build/tmp/host/include
+        renpy-build/tmp/host/lib
+        renpy-build/tmp/host/share
+        renpy-build/tmp/install.*/bin
+        renpy-build/tmp/install.*/include
+        renpy-build/tmp/install.*/lib/*
+        !renpy-build/tmp/install.*/lib/librenpy.a
+        !renpy-build/tmp/install.*/lib/librenpython.a
+        renpy-build/tmp/install.*/lib64
+        renpy-build/tmp/install.*/share
+        renpy-build/tmp/install.*/pyobjus
+        renpy-build/tmp/install.*/MetalANGLE.framework
+        renpy-build/tmp/py/pyobjus
+        renpy-build/tmp/build/python3.*/uv.lock.hash
+        renpy-build/tmp/complete/*-nasm.*
+        renpy-build/tmp/complete/*-zlib.*
+        renpy-build/tmp/complete/*-bzip2.*
+        renpy-build/tmp/complete/*-xz.*
+        renpy-build/tmp/complete/*-brotli.*
+        renpy-build/tmp/complete/*-openssl.*
+        renpy-build/tmp/complete/*-libffi.*
+        renpy-build/tmp/complete/*-libpng.*
+        renpy-build/tmp/complete/*-libjpeg_turbo.*
+        renpy-build/tmp/complete/*-libwebp.*
+        renpy-build/tmp/complete/*-libyuv.*
+        renpy-build/tmp/complete/*-aom.*
+        renpy-build/tmp/complete/*-libavif.*
+        renpy-build/tmp/complete/*-ffmpeg.*
+        renpy-build/tmp/complete/*-hostpython3.*
+        renpy-build/tmp/complete/*-python3.*
+        renpy-build/tmp/complete/*-pyobjus.*
+        renpy-build/tmp/complete/*-metalangle.*
+        renpy-build/tmp/complete/build-sdl3.*
+        renpy-build/tmp/complete/*-sdl3_image.*
+        renpy-build/tmp/complete/*-assimp.*
+        renpy-build/tmp/complete/*-fribidi.*
+        renpy-build/tmp/complete/*-freetype.*
+        renpy-build/tmp/complete/*-harfbuzz.*
+        renpy-build/tmp/complete/*-freetypehb.*
+      key: deps-${{ inputs.platform }}-${{ runner.arch }}-${{ inputs.renpy-build-ref }}
+
+  - name: Cache ccache
+    uses: actions/cache@v6
+    with:
+      path: ~/.cache/ccache
+      key: ccache-${{ inputs.platform }}-${{ inputs.renpy-build-ref }}-${{ hashFiles('renpy-build/renpy/renpy/**/*.pyx', 'renpy-build/renpy/renpy/**/*.pxd', 'renpy-build/renpy/src/**') }}
+      restore-keys: |
+        ccache-${{ inputs.platform }}-${{ inputs.renpy-build-ref }}-
+        ccache-${{ inputs.platform }}-
+
+  - name: Configure ccache
+    shell: bash
+    run: |
+      ccache --set-config=max_size=1G
+      ccache --set-config=compression=true
+      ccache --set-config=sloppiness=file_macro,time_macros,include_file_mtime,include_file_ctime
+      ccache --zero-stats
+
+  - name: Download Cubism SDK
+    shell: bash
+    run: |
+      mkdir -p renpy-build/tars
+      if [ ! -f renpy-build/tars/CubismSdkForNative-5-r.6.zip ]; then
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o renpy-build/tars/CubismSdkForNative-5-r.6.zip \
+          https://cubism.live2d.com/sdk-native/bin/CubismSdkForNative-5-r.6.zip
+      fi
+      echo "bfe9bf89cdced9b4a2dbc354441efdf5cf64e5a27504e303a91a1aef019b6423  renpy-build/tars/CubismSdkForNative-5-r.6.zip" | sha256sum -c -
+
+  - name: Install 1Password CLI
+    if: inputs.steam == 'true' || inputs.install-op == 'true'
+    uses: 1password/install-cli-action@v4
+
+  - name: Download Steamworks SDK from 1Password
+    if: inputs.steam == 'true'
+    shell: bash
+    run: |
+      mkdir -p renpy-build/tars
+      op read "op://renpy/steamworks_sdk_165.zip/steamworks_sdk_165.zip" --out-file renpy-build/tars/steamworks_sdk_165.zip
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}

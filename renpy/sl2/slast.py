@@ -862,7 +862,12 @@ class SLDisplayable(SLBlock):
 
         if has_exprs:
             t = ast.Tuple(elts=exprs, ctx=ast.Load())
-            ast.copy_location(t, exprs[0])
+            first_expr = next((i for i in exprs if getattr(i, "lineno", None) is not None), None)
+            if first_expr is not None:
+                ast.copy_location(t, first_expr)
+            else:
+                t.lineno = self.location[1]
+                t.col_offset = 0
             self.positional_exprs = compile_expr(self.location, t)
         else:
             self.positional_exprs = None
@@ -2064,7 +2069,7 @@ class SLUse(SLNode):
 
             self.constant = min(self.constant, self.ast.constant)
 
-    def execute_use_screen(self, context):
+    def execute_use_screen(self, context, target=None):
         # Create an old-style displayable name for this call site.
         serial = context.use_index[self.serial]
         context.use_index[self.serial] = serial + 1
@@ -2077,15 +2082,20 @@ class SLUse(SLNode):
             args = []
             kwargs = {}
 
+        if target is None:
+            target = self.target
+
         renpy.ui.stack.append(context)
         try:
-            renpy.display.screen.use_screen(self.target, *args, _name=name, _scope=context.scope, **kwargs)
+            renpy.display.screen.use_screen(target, *args, _name=name, _scope=context.scope, **kwargs)
         finally:
             renpy.ui.stack.pop()
 
     def execute_generator(self, context):
         if context.yield_prediction:
             yield from predict_pause(context)
+
+        target_name = None
 
         if isinstance(self.target, renpy.ast.PyExpr):
             target_name = eval(self.target, context.globals, context.scope)
@@ -2094,7 +2104,10 @@ class SLUse(SLNode):
             if target is None:
                 raise renpy.display.screen.ScreenNotFound(target_name)
 
-            ast = target.ast.not_const_ast
+            if target.ast is not None and not target.ast.prepared:
+                target.ast.prepare_screen()
+
+            ast = target.ast.not_const_ast if target.ast is not None else None
 
             id_prefix = "_use_expression"
 
@@ -2104,7 +2117,7 @@ class SLUse(SLNode):
 
         # If self.ast is not an SL2 screen, run it using renpy.display.screen.use_screen.
         if ast is None:
-            self.execute_use_screen(context)
+            self.execute_use_screen(context, target=target_name)
             return
             yield
 
@@ -2498,6 +2511,10 @@ class SLCustomUse(SLNode):
                 i.dump_const(prefix + "  ")
 
 
+# The screen being prepared, after the screens that use it.
+preparing_screens = []
+
+
 class SLScreen(SLBlock):
     """
     This represents a screen defined in the screen language 2.
@@ -2605,10 +2622,12 @@ class SLScreen(SLBlock):
         key = (self.name, self.variant, self.location)
 
         if key in scache.const_analyzed:
+            renpy.livereload.screens.remember(self, [self])
             self.const_ast = scache.const_analyzed[key]
             self.not_const_ast = scache.not_const_analyzed[key]
             return
 
+        renpy.livereload.screens.remember(self, renpy.livereload.screens.parts(self))
         self.const_ast = self
 
         if self.has_transclude():
@@ -2637,11 +2656,57 @@ class SLScreen(SLBlock):
     def unprepare_screen(self):
         self.prepared = False
 
-    def prepare_screen(self):
+    def prepare_used_screens(self):
+        """
+        Prepares used screens so their constants are available.
+        """
+
+        names = set()
+        self.used_screens(names.add)
+
+        for name in names:
+            used = renpy.display.screen.get_screen_variant(name)
+
+            if used is None or used.ast is None:
+                continue
+
+            if used.ast in preparing_screens:
+                cycle_start = preparing_screens.index(used.ast)
+                renpy.display.screen.report_use_cycle(i.name for i in preparing_screens[cycle_start:])
+                continue
+
+            used.ast.prepare_screen()
+
+    def prepare_screen(self, prepare_used=True):
         if self.prepared:
             return
 
-        self.analyze_screen()
+        # Screens can use each other.
+        self.prepared = True
+        preparing_screens.append(self)
+        top_level = len(preparing_screens) == 1
+        old_predicting = renpy.display.predict.predicting
+        if top_level:
+            renpy.display.predict.predicting = True
+
+        try:
+            self.analyze_screen()
+            if prepare_used:
+                self.prepare_used_screens()
+            self.prepare_this_screen()
+            if top_level and prepare_used and renpy.atl.compile_queue:
+                renpy.atl.compile_all()
+        except BaseException:
+            self.prepared = False
+            raise
+        finally:
+            if top_level:
+                renpy.display.predict.predicting = old_predicting
+            preparing_screens.pop()
+
+    def prepare_this_screen(self):
+        if self.const_ast is None:
+            self.analyze_screen()
 
         # This version ensures we're not using the cache from an old
         # version of the screen.
@@ -2651,8 +2716,6 @@ class SLScreen(SLBlock):
 
         if self.not_const_ast is not self.const_ast:
             self.not_const_ast.prepare(self.not_const_ast.analysis)
-
-        self.prepared = True
 
         if renpy.display.screen.get_profile(self.name).const:
             profile_log.write("CONST ANALYSIS %s", self.name)
@@ -2691,7 +2754,9 @@ class SLScreen(SLBlock):
         return super().report_traceback(name, last)
 
     def copy_on_change(self, cache):
-        SLBlock.copy_on_change(self.const_ast, cache)
+        # Nothing is cached before the screen is analyzed.
+        if self.const_ast is not None:
+            SLBlock.copy_on_change(self.const_ast, cache)
 
     def call_generator(self, *args, **kwargs) -> list[renpy.display.displayable.Displayable]:
         scope = kwargs["_scope"]

@@ -25,9 +25,9 @@ init python:
     # It must be None for a release.
     UPDATE_SIMULATE = os.environ.get("RENPY_UPDATE_SIMULATE", None)
 
-    PUBLIC_KEY = "renpy_public.pem"
-
-    CHANNELS_URL = os.environ.get("RENPY_CHANNELS_URL", "https://www.renpy.org/channels.json")
+    CHANNELS_URL = os.environ.get("OKAPY_CHANNELS_URL") or os.environ.get("RENPY_CHANNELS_URL") or "https://okapy-updates.akiba.at/channels.json"
+    UPDATE_BASE_URL = (os.environ.get("OKAPY_UPDATE_URL") or "https://okapy-updates.akiba.at").rstrip("/")
+    NIGHTLY_BASE_URL = (os.environ.get("OKAPY_NIGHTLY_URL") or "https://okapy-updates.akiba.at/nightly").rstrip("/")
 
     version_tuple = renpy.version(tuple=True)
 
@@ -36,7 +36,7 @@ init python:
         Returns true if the named dlc package is present.
         """
 
-        return name in updater.get_installed_packages()
+        return name in updater.get_installed_packages(base=config.renpy_base)
 
     def add_dlc(name, restart=False):
         """
@@ -45,17 +45,17 @@ init python:
         Returns True if the DLC is installed, False otherwise.
         """
 
-        dlc_url = "http://update.renpy.org/{}/updates.json".format(".".join(str(i) for i in version_tuple[:-1]))
+        dlc_url = "{}/{}/updates.json".format(UPDATE_BASE_URL, ".".join(str(i) for i in version_tuple[:-1]))
 
-        state = updater.get_installed_state()
+        state = updater.get_installed_state(base=config.renpy_base)
 
         if state is not None:
             base_name = state.get("sdk", {}).get('base_name', '')
 
             if "+nightly" in base_name:
-                dlc_url = "http://nightly.renpy.org/{}/updates.json".format(base_name[6:])
+                dlc_url = "{}/{}/updates.json".format(NIGHTLY_BASE_URL, base_name[6:])
 
-        return renpy.invoke_in_new_context(updater.update, dlc_url, add=[name], public_key=PUBLIC_KEY, simulate=UPDATE_SIMULATE, restart=restart, confirm=False)
+        return renpy.invoke_in_new_context(updater.update, dlc_url, base=config.renpy_base, add=[name], simulate=UPDATE_SIMULATE, restart=restart, confirm=False)
 
     # Strings so they can be translated.
 
@@ -82,6 +82,9 @@ init python:
     _("Nightly (Ren'Py 8, Python 3)")
     _("Nightly (Ren'Py 7, Python 2)")
     _("The bleeding edge of Ren'Py development. This may have the latest features, or might not run at all.")
+
+    _("The latest stable release of Oka'Py.")
+    _("The latest nightly build with the newest features.")
 
 default allow_repair_update = False
 
@@ -123,10 +126,8 @@ screen update_channel(channels):
                                          SetVariable("update_url", c["url"]),
                                          Jump("confirm_update") ]
 
-                            if c["channel"].startswith("Release"):
-                                $ current = _("• {a=https://www.renpy.org/doc/html/changelog.html}View change log{/a}")
-                            elif c["channel"].startswith("Prerelease"):
-                                $ current = _("• {a=https://www.renpy.org/dev-doc/html/changelog.html}View change log{/a}")
+                            if c["channel"].startswith(("Release", "Prerelease")):
+                                $ current = _("• {a=https://github.com/AkibaAT/renpy/releases}View change log{/a}")
                             else:
                                 $ current = ""
 
@@ -222,7 +223,7 @@ label update:
 label confirm_update:
 
     $ interface.info(_("Updating while Ren'Py games are running on this computer can cause problems. Please close all Ren'Py games before proceeding."), cancel=Jump("front_page"))
-    $ renpy.run(updater.Update(update_url, simulate=UPDATE_SIMULATE, public_key=PUBLIC_KEY, confirm=False, force=allow_repair_update, prefer_rpu=persistent.prefer_rpu))
+    $ renpy.run(updater.Update(update_url, base=config.renpy_base, simulate=UPDATE_SIMULATE, confirm=False, force=allow_repair_update, prefer_rpu=persistent.prefer_rpu))
 
     jump front_page
 

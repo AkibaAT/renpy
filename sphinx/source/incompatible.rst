@@ -24,6 +24,28 @@ versions of Ren'Py.
 The undocumented ``renpy.tfd`` module is planned to be removed in mid-2027.
 
 
+.. _incompatible-okapy:
+
+Oka'Py Edition
+--------------
+
+**Version String** :var:`renpy.version_string` and ``renpy.version()`` now append
+``" (Oka'Py Edition)"`` when :var:`renpy.edition` is set. Code that parses version
+numbers should use :var:`renpy.version_only` or :var:`renpy.version_tuple` instead.
+
+**Live Reload** While autoreload mode is enabled, :var:`config.live_reload` now defaults to True, patching edited
+scripts in place rather than performing a full reload. To restore full reloads on file changes::
+
+    define config.live_reload = False
+
+**Warp Replay and Follow Cursor** Simple literal assignments in Python statements now execute during warp replay,
+and animations started before the target line advance to completion. When entering a scene via **Follow Cursor**
+in the debugger, common evaluation errors (``NameError``, ``AttributeError``, ``LookupError``, ``TypeError``,
+``ValueError``, and ``ZeroDivisionError``) in text interpolations and dynamic character names
+(``Character(dynamic=True)``) fall back to literal placeholder text instead of raising an exception;
+command-line ``--warp``, other exceptions, and self-referential substitution loops still raise.
+
+
 .. _incompatible-8.6.2:
 
 8.6.2

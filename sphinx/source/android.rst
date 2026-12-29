@@ -123,10 +123,9 @@ run the game like any Android application. When it works correctly,
 you can upload the package you make to Google Play and other app
 stores.
 
-Building an Android application consists of four steps:
+Building an Android application consists of five steps:
 
-1. Download and install the Java Development Kit
-   and Android USB Drivers (scroll down for links).
+1. Set up your Android device for development.
 
 2. Use the launcher to install the Android SDK.
 
@@ -137,33 +136,15 @@ Building an Android application consists of four steps:
 5. Use the launcher to build the Android application.
 
 Once you've finished these steps, you'll have a runnable Android
-package. You'll only need to run step 3 when you decide to make changes to your
+package. You'll only need to run step 4 when you decide to make changes to your
 game's configuration or when configuring a new game entirely; you'll run step
-4 most often, whenever you need to make a new build of your game.
+5 most often, whenever you need to make a new build of your game.
 
 
-Step 1: Installing the Dependencies
------------------------------------
+Step 1: Set up your Android Device
+----------------------------------
 
-There are three things you may need to manually download and install
-before you can build packages:
-
-**Java Development Kit.**
-The Java Development Kit (JDK) contains several tools that are used by
-RAPT, including the tools used to generate keys and sign
-packages. It can be downloaded from:
-
-    https://adoptopenjdk.net/releases.html
-    https://adoptium.net/temurin/releases/?version=21
-
-You'll need version 21 of the JDK.
-
-Please note that the developer-focused JDK is different from the
-user-focused JRE, and you'll need the JDK to create Android packages.
-
-
-**Android Device.**
-You'll also want to set your device up for development. You'll want to enable
+To install packages on your device from the launcher, you'll need to enable
 developer mode on your device, and set up your computer for Android development.
 Instructions on how to set up your computer can be found at:
 
@@ -180,7 +161,8 @@ Step 2: Set up the Android SDK and Development Environment
 The next step is to set up the Android SDK and the rest of your
 development environment. This step will:
 
-* Check that the JDK is installed properly.
+* Download and install the Java Development Kit (JDK) that RAPT uses (unless
+  you choose to use an existing JDK instead).
 * Install the Android SDK.
 * Use the Android SDK to install the appropriate development
   packages.
@@ -189,11 +171,19 @@ This step requires Internet access.
 
 To perform this step, choose "Install SDK" from the
 Android screen in the Ren'Py Launcher. RAPT will report on what it's
-doing. It will also prompt you to accept the licenses.
+doing and prompt you to accept the Android SDK licenses. By default,
+RAPT automatically downloads Eclipse Temurin JDK 21 into ``rapt/Jdk``.
 
-If you don't want to download the SDK each time, you can create a file
-named sdk.txt containing a single line that is the path to the
-already-installed SDK.
+To use the system JDK or share one across Ren'Py installations, set
+``RAPT_JDK`` or write ``rapt/jdk.txt`` (``RAPT_JDK`` takes precedence)
+with ``system``, ``bundled``, or a JDK path. System and custom JDKs must
+be JDK 21 through JDK 25 (available from https://adoptium.net/).
+
+To avoid downloading the Android SDK for each Ren'Py install, put the path to
+an existing SDK in ``rapt/sdk.txt``.
+
+For unattended or CI installs, setting ``RAPT_NO_TERMS`` to a non-empty value
+accepts the Android SDK license prompts without interactive input.
 
 Step 3: Generate keys
 ---------------------

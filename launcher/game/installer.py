@@ -440,9 +440,6 @@ def run(*args, **kwargs):
         interface.error(_("Could not run [installer.install_args!r]:\n[installer.install_error]"))
 
 
-_renpy = renpy
-
-
 def manifest(url, renpy=False, insecure=False):
     """
     Executes the manifest at `url`.
@@ -468,7 +465,8 @@ def manifest(url, renpy=False, insecure=False):
         with open(_path("temp:manifest.py.sig"), "rb") as f:
             sig = f.read()
 
-        key = ecdsa.VerifyingKey.from_pem(_renpy.exports.open_file("renpy_ecdsa_public.pem").read())
+        with open(_path("renpy:public_key.pem"), "rb") as f:
+            key = ecdsa.VerifyingKey.from_pem(f.read())
 
         if not key.verify(sig, manifest):
             error(_("The manifest signature is not valid."))

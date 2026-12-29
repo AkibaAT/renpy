@@ -146,8 +146,17 @@ class VersionTuple(NamedTuple):
 version_tuple = VersionTuple(*version_dict["semver"])
 "A NamedTuple giving the version numbers as (major, minor, patch, commit)."
 
-version: str = f"Ren'Py {version_only}"
+edition: str | None = "Oka'Py"
+"The edition name, or None for upstream Ren'Py."
+
+website: str = "https://okapy.akiba.at/"
+"The website URL for this edition."
+
+version: str = f"Ren'Py {version_only} ({edition} Edition)" if edition else f"Ren'Py {version_only}"
 "A verbose string giving the whole version."
+
+version_display: str = f"{version_only} ({edition} Edition)" if edition else version_only
+"A string giving the version number and edition for display."
 
 # Other versions.
 script_version: int = 5003000
@@ -237,6 +246,7 @@ backup_blacklist = {
     "renpy.test.testsettings",
     "renpy.tfd",
     "renpy.gl2",
+    "renpy.debugger",
     "renpycoverage",
 }
 
@@ -266,6 +276,7 @@ name_blacklist = {
     "renpy.persistent.MP_instances",
     "renpy.exports.sdl_dll",
     "renpy.sl2.slast.serial",
+    "renpy.rollback.serial",
     "renpy.gl2.assimp.loader",
     "renpy.gl2.assimp.loader_lock",
     "renpy.gl2.gl2draw.default_position",
@@ -323,7 +334,7 @@ class Backup:
         if name.startswith("renpy.pygame"):
             return
 
-        if name in backup_blacklist:
+        if name in backup_blacklist or name.startswith("renpy.debugger."):
             return
 
         if name.startswith("renpy.styledata"):
@@ -446,6 +457,12 @@ def import_all():
     import renpy.encryption
     import renpy.execution
     import renpy.lexer
+    import renpy.livereload
+    import renpy.livereload.catchup
+    import renpy.livereload.compiled
+    import renpy.livereload.definitions
+    import renpy.livereload.edit
+    import renpy.livereload.screens
     import renpy.loadsave
     import renpy.savelocation
     import renpy.savetoken
@@ -666,8 +683,10 @@ def reload_all():
 
     import renpy
 
+    live = renpy.livereload.active()
+
     # Quit audio.
-    renpy.audio.audio.quit()
+    renpy.audio.audio.quit(keep_device=live)
 
     # Reset the styles.
     renpy.style.reset()  # type: ignore
@@ -684,7 +703,8 @@ def reload_all():
     # Reset cooperative tasks.
     renpy.asynctask.reset()
 
-    # Complete queued persistent writes before restoring module state.
+    # Complete queued persistent writes after restoring preview overrides.
+    renpy.warp.restore_preview_persistent()
     renpy.savelocation.quit()
 
     # GC renders.
@@ -698,6 +718,12 @@ def reload_all():
         renpy.display.draw.quit()  # type: ignore
         renpy.display.draw = None
 
+    renpy.livereload.before_reload()
+    if (debugger := sys.modules.get("renpy.debugger")) is not None:
+        debugger.before_reload()
+
+    # Keep compiled bytecode in old_compile_cache while evicting deleted entries
+    # and stale warnings across reloads.
     renpy.python.compile_cache.reload()
 
     reload_modules = renpy.config.reload_modules
@@ -754,6 +780,7 @@ if typing.TYPE_CHECKING:
     from . import cslots as cslots
     from . import curry as curry
     from . import debug as debug
+    from . import debugger as debugger
     from . import defaultstore as defaultstore
     from . import display as display
     from . import dump as dump
@@ -770,6 +797,7 @@ if typing.TYPE_CHECKING:
     from . import lexer as lexer
     from . import lexersupport as lexersupport
     from . import lint as lint
+    from . import livereload as livereload
     from . import loader as loader
     from . import loadsave as loadsave
     from . import log as log

@@ -787,7 +787,7 @@ class RollbackLog(renpy.object.Object):
                     and (keep_rollback or self.rolled_forward)
                 ):
                     self.forward.pop(0)
-                else:
+                elif not renpy.livereload.catchup.keeps_forward():
                     del self.forward[:]
 
             # Log the data in case we roll back again.
@@ -936,7 +936,9 @@ class RollbackLog(renpy.object.Object):
 
         raise RollbackException(checkpoints, label, greedy, on_load, abnormal, current_label)
 
-    def rollback_core(self, checkpoints, label=None, greedy=True, on_load=False, abnormal=True, current_label=None):
+    def rollback_core(
+        self, checkpoints, label=None, greedy=True, on_load=False, abnormal=True, current_label=None, entry=None
+    ):
         if not on_load:
             self.complete(False)
 
@@ -958,12 +960,14 @@ class RollbackLog(renpy.object.Object):
             if rb.hard_checkpoint or (on_load and rb.checkpoint):
                 checkpoints -= 1
 
-            if checkpoints <= 0:
-                if renpy.game.script.has_label(rb.context.current):
-                    break
+            found = checkpoints <= 0 if entry is None else rb is entry
+
+            if found and renpy.game.script.has_label(rb.context.current):
+                break
 
         else:
             # Otherwise, just give up.
+            renpy.livereload.catchup.clear()
 
             revlog.reverse()
             self.log.extend(revlog)
@@ -1049,7 +1053,8 @@ class RollbackLog(renpy.object.Object):
         self.current = Rollback()
         self.current.context = renpy.game.context().rollback_copy()
 
-        if self.log is not None:
+        # The next statement adds an entry of its own.
+        if self.log is not None and entry is None:
             self.log.append(self.current)
 
         if force_checkpoint:
@@ -1200,6 +1205,7 @@ class RollbackException(BaseException):
         on_load: bool = False,
         abnormal: bool = True,
         current_label: str | None = None,
+        entry: Rollback | None = None,
     ):
         super().__init__()
         self.checkpoints: int = checkpoints
@@ -1208,6 +1214,7 @@ class RollbackException(BaseException):
         self.on_load: bool = on_load
         self.abnormal: bool = abnormal
         self.current_label: str | None = current_label
+        self.entry: Rollback | None = entry
 
     def perform_rollback(self):
         renpy.game.log.rollback_core(
@@ -1217,4 +1224,5 @@ class RollbackException(BaseException):
             on_load=self.on_load,
             abnormal=self.abnormal,
             current_label=self.current_label,
+            entry=self.entry,
         )

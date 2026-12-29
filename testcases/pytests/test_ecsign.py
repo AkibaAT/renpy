@@ -26,7 +26,6 @@ verification, DER and PEM encodings, and rejection of malformed keys, digests, a
 
 import base64
 import hashlib
-import pathlib
 
 import pytest
 
@@ -51,8 +50,13 @@ CURVES = (
     pytest.param(ecsign.SECP256k1, id="SECP256k1"),
 )
 
-# The key that signs launcher extension manifests. It is on secp256k1.
-LAUNCHER_PUBLIC_KEY_PEM = pathlib.Path(__file__).parents[2] / "launcher" / "game" / "renpy_ecdsa_public.pem"
+# A secp256k1 SubjectPublicKeyInfo PEM (formerly shipped in launcher/game/renpy_ecdsa_public.pem).
+LAUNCHER_PUBLIC_KEY_PEM = (
+    b"-----BEGIN PUBLIC KEY-----\n"
+    b"MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEmkuXOrZ2viRe4fRCrlqUFGdgRqy9IcWt\n"
+    b"5lJvsUqRN619pWZIefz/bau9Sd8vcJt6VKwexOeBmMhzXwZ/1Lm3OQ==\n"
+    b"-----END PUBLIC KEY-----\n"
+)
 
 INVALID_PUBLIC_KEYS = (
     pytest.param(ecsign._P.to_bytes(32, "big") + b"\x00" * 32, id="out-of-range-coordinate"),
@@ -242,11 +246,25 @@ def test_loads_launcher_manifest_public_key():
     curve", which broke installing launcher extensions.
     """
 
-    pem = LAUNCHER_PUBLIC_KEY_PEM.read_bytes()
+    pem = LAUNCHER_PUBLIC_KEY_PEM
     vk = ecsign.VerifyingKey.from_pem(pem)
 
     assert vk.curve is ecsign.SECP256k1
     assert vk.to_pem() == pem
+
+
+def test_shipped_root_public_keys_load():
+    """
+    The repo-root ECDSA public key shipped with the SDK parses cleanly.
+    """
+
+    import pathlib
+
+    root = pathlib.Path(__file__).parents[2]
+    ecdsa_pem = (root / "public_key.pem").read_bytes()
+    ecdsa_vk = ecsign.VerifyingKey.from_pem(ecdsa_pem)
+    assert ecdsa_vk.curve is ecsign.NIST256p
+    assert ecdsa_vk.to_pem() == ecdsa_pem
 
 
 def test_rejects_pkcs8_with_conflicting_sec1_curve():

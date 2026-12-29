@@ -47,3 +47,28 @@ def test_missing_screen_restores_ui_stack():
 
     assert len(renpy.ui.stack) == len(old_stack)
     assert all(a is b for a, b in zip(renpy.ui.stack, old_stack))
+
+
+def test_preparing_a_screen_prepares_the_screens_it_uses(load_script):
+    """A screen needs the constants of the screens it uses."""
+
+    load_script("screen outer():\n    use inner(2)\n\nscreen inner(size):\n    text 'Hi' size size\n")
+
+    outer = renpy.display.screen.get_screen_variant("outer").ast
+    inner = renpy.display.screen.get_screen_variant("inner").ast
+    assert not inner.prepared
+
+    outer.prepare_screen()
+
+    assert outer.prepared
+    assert inner.prepared
+
+
+def test_cyclic_use_screens_without_developer(load_script, mocker):
+    """Cyclic screen use does not crash with AttributeError when config.developer is False."""
+
+    mocker.patch.object(renpy.config, "developer", False)
+    load_script("screen cyc_a():\n    use cyc_b\n\nscreen cyc_b():\n    use cyc_a\n")
+    cyc_a = renpy.display.screen.get_screen_variant("cyc_a").ast
+    cyc_a.prepare_screen()
+    assert cyc_a.const_ast is not None

@@ -21,6 +21,13 @@ screen _warp_test_bubble(who, what, **kwargs):
     text what id "what"
 
 default warp_test_target = None
+default warp_test_number = 0
+
+image warp_test_box = Solid("#fff", xysize=(10, 10))
+
+transform warp_test_move:
+    xpos 0
+    linear 2.0 xpos 100
 
 init python:
 
@@ -265,6 +272,19 @@ label warp_test_bubble_scene_clear_target:
     $ warp_test_snapshot()
     return
 
+# Images and variables.
+
+label warp_test_scene:
+    $ warp_test_number = 3
+    $ warp_test_number += 1
+    $ warp_test_no_interaction()
+    show warp_test_box at warp_test_move
+label warp_test_scene_target:
+    $ warp_test_snapshot()
+    $ renpy.session["warp_test_result"]["number"] = warp_test_number
+    $ renpy.session["warp_test_result"]["position"] = renpy.game.context().scene_lists.get_displayable_by_tag("master", "warp_test_box").xpos
+    return
+
 
 # ==============
 # === Tests ====
@@ -338,3 +358,24 @@ testsuite warp_bubbles:
         assert eval (renpy.session["warp_test_result"]["history"] == expected_history)
         assert eval (renpy.session["warp_test_result"]["bubbles"] == expected_bubbles)
         assert eval (renpy.session["warp_test_result"]["editor"] == [])
+
+testsuite warp_scenes:
+    description "Warping finishes animations and replays Python literal assignments."
+
+    setup:
+        $ warp_test_begin()
+
+    teardown:
+        $ warp_test_end()
+
+    after testcase:
+        if not screen "main_menu":
+            run MainMenu(confirm=False, save=False)
+
+    testcase scenario:
+        $ warp_test_prepare("warp_test_scene_target")
+        run Start("warp_test_run")
+        advance until screen "main_menu"
+
+        assert eval (renpy.session["warp_test_result"]["number"] == 4)
+        assert eval (renpy.session["warp_test_result"]["position"] == 100)

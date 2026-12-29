@@ -292,7 +292,15 @@ class SceneLists(renpy.object.Object):
         if not isinstance(old_transform, renpy.display.motion.Transform):
             return new_thing
 
-        if not old_transform.active:
+        if renpy.warp.warping:
+            try:
+                renpy.warp.finish_animation(old_transform)
+            except renpy.game.CONTROL_EXCEPTIONS:
+                raise
+            except Exception:
+                renpy.display.log.write("While finishing warp animation:")
+                renpy.display.log.exception()
+        elif not old_transform.active:
             old_transform.update_state()
 
         if renpy.config.take_state_from_target:
@@ -489,6 +497,10 @@ class SceneLists(renpy.object.Object):
         if renpy.config.fast_unhandled_event:
             if not oldsle.displayable._handles_event(prefix):
                 prefix = None
+
+        # Nothing shows the hide animation during a warp.
+        if renpy.warp.warping:
+            prefix = None
 
         if (prefix is not None) and oldsle.tag:
             d = oldsle.displayable._in_current_store()._hide(now - st, now - at, prefix)

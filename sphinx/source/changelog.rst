@@ -4,11 +4,38 @@ Changelog (Ren'Py 7.x-)
 
 *There is also a list of* :doc:`incompatible changes <incompatible>`
 
-
 .. _renpy-8.6.2:
 
 8.6.2
 =====
+
+Oka'Py Edition
+--------------
+
+Oka'Py Edition builds are produced from both the 8.7.0 development line and 8.6.x fix branches. The engine
+exposes :var:`renpy.edition`, :var:`renpy.website`, and :var:`renpy.version_display` for identifying the edition.
+
+In autoreload mode, which :ref:`Shift+R <shift-r-reloading>` turns on, saving a script updates the running game
+instead of reloading it. The game stays at the line it was showing, with the choices the player made, and
+reflects the edited script. Parse errors and errors in definitions in an edited script are shown at the top
+of the game while it keeps running until they are fixed.
+
+Changes that cannot be applied to a running game, such as setting a configuration variable, still trigger a
+reload. Setting :var:`config.live_reload` to False reloads the game for every change.
+
+A Debug Adapter Protocol server can be started with ``--debug-server`` (with optional ``--debug-port`` and
+``--debug-wait`` flags) when :var:`config.developer` is True. During a debug session using the
+Oka'Py Visual Studio Code extension, enabling **Follow Cursor** in the status bar warps the running game to the
+line under the text cursor, reusing earlier rollback checkpoints along the path instead of restarting for each
+move.
+
+RAPT can now automatically download and manage Eclipse Temurin JDK 21, or use a system/custom JDK configured via
+``rapt/jdk.txt`` or ``RAPT_JDK`` (with ``RAPT_NO_TERMS`` accepting Android SDK license prompts).
+
+:ref:`Warping to a line <warping_to_a_line>` was also updated: animations started before the target line are
+shown finished, simple store literal assignments run during replay, and following from the editor keeps the
+final scene on screen until the player clicks while falling back to literal brackets on unresolved
+interpolations.
 
 Fixes
 -----

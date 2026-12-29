@@ -646,6 +646,9 @@ version_string = renpy.version
 version_only = renpy.version_only
 version_name = renpy.version_name
 version_tuple = renpy.version_tuple
+edition = renpy.edition
+website = renpy.website
+version_display = renpy.version_display
 license = ""
 
 
