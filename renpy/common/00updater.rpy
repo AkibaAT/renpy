@@ -796,23 +796,40 @@ init -1500 python in updater:
             # Does updates.json need to be verified?
             require_verified = False
 
+            # Seed keys come from the trusted app base, or the target base when updating the SDK itself.
+            key_base = config.basedir
+            if (
+                os.path.normcase(self.base) == os.path.normcase(os.path.abspath(config.renpy_base))
+                and os.path.normcase(self.base) != os.path.normcase(os.path.abspath(config.basedir))
+                and not any(
+                    os.path.exists(os.path.join(key_base, *parts))
+                    for parts in (
+                        ("public_key.pem",),
+                        ("public_key_mldsa.pem",),
+                        ("update", "key.pem"),
+                        ("update", "key_mldsa.pem"),
+                    )
+                )
+            ):
+                key_base = self.base
+
             # The key for either the current game, or a downloaded game.
             key = os.path.join(self.updatedir, "key.pem")
 
             # A key that comes with the downloader app, to seed it.
             if not os.path.exists(key):
-                key = os.path.join(config.basedir, "public_key.pem")
+                key = os.path.join(key_base, "public_key.pem")
 
             # This game's included key, used for initial downloades if the downloader app
             # doesn't have a key.
             if not os.path.exists(key):
-                key = os.path.join(config.basedir, "update", "key.pem")
+                key = os.path.join(key_base, "update", "key.pem")
 
             # If this game has an ML-DSA key, the ML-DSA signature is required, and
             # the older ECDSA and RSA signatures are not consulted.
             import renpy.update.signature as update_signature
 
-            mldsa_key = update_signature.find_key(self.updatedir, config.basedir)
+            mldsa_key = update_signature.find_key(self.updatedir, key_base)
 
             if mldsa_key is not None:
                 require_verified = True
@@ -971,7 +988,7 @@ init -1500 python in updater:
             for i in self.modules:
                 self.clean(i + ".update")
 
-    installed_state_cache = None
+    installed_state_cache = {}
 
     def get_installed_state(base=None):
         """
@@ -984,13 +1001,12 @@ init -1500 python in updater:
             base directory.
         """
 
-        global installed_state_cache
-
-        if installed_state_cache is not None:
-            return installed_state_cache
-
         if base is None:
             base = config.basedir
+        base = os.path.abspath(base)
+
+        if base in installed_state_cache:
+            return installed_state_cache[base]
 
         fn = os.path.join(base, "update", "current.json")
 
@@ -1000,7 +1016,7 @@ init -1500 python in updater:
         with open(fn, "r") as f:
             state = json.load(f)
 
-        installed_state_cache = state
+        installed_state_cache[base] = state
         return state
 
     def get_installed_packages(base=None):
@@ -1119,6 +1135,7 @@ init -1500 python in updater:
 
         global installed_packages_cache
         installed_packages_cache = None
+        installed_state_cache.clear()
 
         u = Updater(
             url=url,

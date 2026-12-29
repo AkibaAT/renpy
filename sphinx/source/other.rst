@@ -13,7 +13,10 @@ Ren'Py Version
 
 .. var:: renpy.version_string
 
-    The version number of Ren'Py, as a string of the form "Ren'Py 1.2.3.456".
+    The version number of Ren'Py, as a string of the form "Ren'Py 1.2.3.456"
+    (or ``"Ren'Py 1.2.3.456 (Oka'Py Edition)"`` when :var:`renpy.edition` is
+    set). Use :var:`renpy.version_only` or :var:`renpy.version_tuple` when
+    parsing the version number.
 
 .. var:: renpy.version_only
 
@@ -30,6 +33,20 @@ Ren'Py Version
 .. var:: renpy.version_name
 
     A human-readable version name, of the form "Example Version."
+
+.. var:: renpy.edition
+
+    The edition name as a string (for example, ``"Oka'Py"``), or None for
+    upstream Ren'Py.
+
+.. var:: renpy.website
+
+    The website URL for this edition.
+
+.. var:: renpy.version_display
+
+    A human-readable version string including the edition name when
+    :var:`renpy.edition` is set, or :var:`renpy.version_only` otherwise.
 
 .. var:: renpy.license
 

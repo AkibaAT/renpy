@@ -162,6 +162,45 @@ class ArgumentParser(argparse.ArgumentParser):
             help="This takes as an argument a filename:linenumber pair, and tries to warp to the statement before that line number. It is only valid in conjunction with the run command.",
         )
 
+        debug = self.add_argument_group(
+            "Debugger arguments",
+            description="Options for running the built-in DAP debug server.",
+        )
+
+        debug.add_argument(
+            "--debug-server",
+            dest="debug_server",
+            action="store_true",
+            default=False,
+            help="Enables the DAP debug server.",
+        )
+
+        def port_type(value):
+            try:
+                port = int(value)
+            except ValueError:
+                raise argparse.ArgumentTypeError("port must be an integer between 0 and 65535") from None
+            if not (0 <= port <= 65535):
+                raise argparse.ArgumentTypeError("port must be between 0 and 65535")
+            return port
+
+        debug.add_argument(
+            "--debug-port",
+            dest="debug_port",
+            type=port_type,
+            default=None,
+            metavar="PORT",
+            help="Sets the port for the DAP debug server (default: 5678).",
+        )
+
+        debug.add_argument(
+            "--debug-wait",
+            dest="debug_wait",
+            action="store_true",
+            default=False,
+            help="Waits for a debugger client to connect before starting the game.",
+        )
+
         dump = self.add_argument_group(
             "JSON dump arguments",
             description="Ren'Py can dump information about the game to a JSON file. These options let you select the file, and choose what is dumped.",

@@ -33,6 +33,14 @@ from renpy.audio.audio import get_channel, get_serial
 from renpy.audio.audio import register_channel, alias_channel
 
 
+def _should_enqueue(loop):
+    # Preserve loops across skipping and live reload, but skip one-shot sounds during catch-up.
+    if loop:
+        return True
+
+    return not ((renpy.config.skip_sounds and renpy.config.skipping) or renpy.livereload.catchup.quiet())
+
+
 def play(
     filenames,
     channel="music",
@@ -136,12 +144,7 @@ def play(
                 c.fadeout(fadeout)
                 loop_only = False
 
-            if renpy.config.skip_sounds and renpy.config.skipping and (not loop):
-                enqueue = False
-            else:
-                enqueue = True
-
-            if enqueue:
+            if _should_enqueue(loop):
                 c.enqueue(
                     filenames,
                     loop=loop,
@@ -242,12 +245,7 @@ def queue(filenames, channel="music", loop=None, clear_queue=True, fadein=0, tig
             if clear_queue:
                 c.dequeue(True)
 
-            if renpy.config.skip_sounds and renpy.config.skipping and (not loop):
-                enqueue = False
-            else:
-                enqueue = True
-
-            if enqueue:
+            if _should_enqueue(loop):
                 c.enqueue(filenames, loop=loop, fadein=fadein, tight=tight, relative_volume=relative_volume)
 
             t = get_serial()

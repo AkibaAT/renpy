@@ -137,14 +137,21 @@ def report_exception(traceback_exception: renpy.error.TracebackException) -> boo
     except Exception:
         pass
 
-    renpy.game.invoke_in_new_context(
-        call_exception_screen,
-        "_exception",
-        traceback_exception=traceback_exception,
-        rollback_action=rollback_action,
-        reload_action=reload_action,
-        ignore_action=ignore_action,
-    )
+    old_handling_error = renpy.livereload.handling_error
+    renpy.livereload.handling_error = True
+    renpy.livereload.catchup.clear()
+
+    try:
+        renpy.game.invoke_in_new_context(
+            call_exception_screen,
+            "_exception",
+            traceback_exception=traceback_exception,
+            rollback_action=rollback_action,
+            reload_action=reload_action,
+            ignore_action=ignore_action,
+        )
+    finally:
+        renpy.livereload.handling_error = old_handling_error
 
     # Don't report images that failed to load.
     renpy.display.im.ignored_images |= renpy.display.im.images_to_ignore

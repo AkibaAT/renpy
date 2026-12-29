@@ -144,6 +144,9 @@ def set_autoreload(autoreload):
     fully enabled until the game is reloaded with :func:`renpy.reload_script`.
     """
 
+    if not autoreload:
+        renpy.livereload.finish()
+
     renpy.autoreload = autoreload
 
 

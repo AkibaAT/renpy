@@ -88,7 +88,7 @@ NIST256p = Curve(
     oid=bytes.fromhex("2a8648ce3d030107"),
 )
 
-# SECG secp256k1, used by the key that signs launcher extension manifests (renpy_ecdsa_public.pem).
+# SECG secp256k1, kept for verifying legacy ECDSA signatures.
 SECP256k1 = Curve(
     "SECP256k1",
     p=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F,

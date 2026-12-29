@@ -51,6 +51,8 @@ Shift+D Developer Menu
 When :var:`config.developer` is true, hitting Shift+D will display a developer
 menu that provides easy access to some of the features given below.
 
+.. _shift-r-reloading:
+
 Shift+R Reloading
 -----------------
 
@@ -58,17 +60,37 @@ When :var:`config.developer` is True, hitting Shift+R will save the current
 game, reload the game script, and reload the game. This will often place you at
 the last unchanged statement encountered before Shift+R was pressed.
 
-After the first reload, the game will be in autoreload mode, and any changes
-to files accessed since the last reload will cause the game to be reloaded
-again.
+After the first reload, the game will be in autoreload mode. Pressing Shift+R
+again turns autoreload mode off. While it is on, saving a script changes the
+running game without reloading it:
 
-This allows the developer to make script changes with an external editor, and
-not have to exit and restart Ren'Py to see the effect of the changes.
+* If a line the game has already run changes, the game rolls back to that line
+  and runs forward with the same choices and input. If the script asks for
+  something new on the way, the game stops there.
+* Editing a definition reruns it along with the definitions and screens that
+  use it. This covers ``image``, ``layeredimage``, ``transform``, ``screen``,
+  and ``translate`` string/dialogue statements.
+* Parse errors and errors in definitions in an edited script are shown at
+  the top of the game while the previous version continues running until the
+  error is fixed.
 
-Note that game state, which includes variable values and scene lists, is
-preserved across the reload. This means that if one of those statements is
-changed, it is necessary to rollback and re-execute the statement to see its
-new effect.
+Only lines that can still be rolled back to are run again.
+
+Some changes reload the whole game, which takes longer. For example, these
+changes reload the game:
+
+* Editing ``define``, ``default``, ``init python``, ``python early``,
+  ``style``, or ``translate ... python`` / ``translate ... style`` statements.
+* Deleting or renaming a definition (such as an ``image``, ``transform``, or
+  ``screen``).
+* Changing the priority of an ``init`` statement.
+* Adding, renaming, or deleting a script.
+* Adding a required parameter to, or removing a parameter from, a screen that
+  is currently shown.
+
+Changes to other files the game has used, such as images, are also picked up in
+autoreload mode. Setting :var:`config.live_reload` to False reloads the game for
+every change to a script.
 
 Shift+R reloading does not work in a replay.
 
@@ -76,6 +98,29 @@ The following functions implement the same behavior in pure python. Note that
 they are only meant to be used in developer mode.
 
 .. include:: inc/reload
+
+.. _debug-server:
+
+Debug Server
+------------
+
+When :var:`config.developer` is True, a Debug Adapter Protocol server can be
+started from the command line:
+
+:option:`--debug-server`
+    Starts the debug server listening on ``127.0.0.1``.
+
+:option:`--debug-port`
+    Sets the TCP port for the debug server (defaults to ``5678``; ``0`` selects
+    an ephemeral port). Ignored without :option:`--debug-server`.
+
+:option:`--debug-wait`
+    Waits for a debug client to connect and send initial breakpoints before
+    running the game. Ignored without :option:`--debug-server`.
+
+Note that the debug server allows any connected local process on ``127.0.0.1``
+to inspect and execute arbitrary Python code in the running game. Only enable
+it while actively debugging a game you trust.
 
 .. _style-inspector:
 
@@ -123,7 +168,10 @@ When warping is invoked, Ren'Py picks the statement closest to, but before or
 at, the given line, and works backwards to infer a path leading to it. Up to
 ``config.warp_limit`` statements from the end of that path are considered.
 Ren'Py executes warp-compatible statements, such as scene, show, and hide,
-along the path. Finally, it transfers control to the target statement.
+along the path, advancing their animations to completion. Finally, it transfers
+control to the target statement. When using **Follow Cursor** (see below),
+returning from the target label keeps its final scene on screen until the
+player clicks.
 
 Dialogue by ADV, NVL, and bubble characters is also replayed to reconstruct
 state, without waiting for input:
@@ -166,8 +214,9 @@ so it's also possible to have a path that isn't actually reachable. (This is
 only really a problem on control-heavy games, especially those that use a lot of
 Python.)
 
-The biggest problem, though, is that Python is not executed before the
-statement that is warped to. This means that all variables will be
+The biggest problem, though, is that most Python is not executed before the
+statement that is warped to. Only simple assignments of literal values, like
+``$ score = 10`` or ``$ score += 1``, run during replay. Other variables will be
 uninitialized, which can lead to crashes when they are used. To overcome this,
 one can define a label ``after_warp``, which is called after a warp but before
 the warped-to statement executes. This label can set up variables in the
@@ -182,6 +231,10 @@ mapping from part of a source block to part of its translation. As with route
 selection, this remains best-effort rather than a full playthrough.
 
 The warp feature requires :var:`config.developer` to be True to operate.
+
+When using the Oka'Py Visual Studio Code extension's debugger, the game can
+also follow the text cursor. **Follow Cursor** warps the running game to the
+line the cursor is on, each time it moves.
 
 
 Debug Functions

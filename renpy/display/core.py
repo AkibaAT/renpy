@@ -61,6 +61,9 @@ PERIODIC = pygame.event.register("PERIODIC")
 REDRAW = pygame.event.register("REDRAW")
 EVENTNAME = pygame.event.register("EVENTNAME")
 
+# Runtime hook installed by renpy.debugger.
+_debugger_start_interact = None
+
 # Mouse motion can be merged across these events, which don't depend on the mouse position, so that queued motion stays
 # ahead of the TIMEEVENT posted at the start of each interaction. EVENTNAME is input, so motion isn't merged across it.
 MOTION_MERGE_EVENTS: tuple[int, ...] = (TIMEEVENT, PERIODIC, REDRAW)
@@ -923,6 +926,7 @@ class Interface:
         # A queue of functions to invoke at the start of the next interaction.
         # Set by renpy.exports.invoke_in_main_thread.
         self.invoke_queue = []
+        self.invoke_lock = threading.Lock()
 
         # The previous state of the screensaver.
         self.last_screensaver = None
@@ -2430,10 +2434,15 @@ class Interface:
         self.preloads = []
 
         try:
+            if (answer := renpy.livereload.catchup.answer(kwargs.get("roll_forward"), trans_pause)) is not None:
+                return answer[0]
+
             self.start_interact = True
 
             for i in renpy.config.start_interact_callbacks:
                 i()
+            if (hook := _debugger_start_interact) is not None:
+                hook()
 
             self.interaction_counter = 0
             renpy.display.focus.clear_focus_changes_since_event()
@@ -3346,8 +3355,11 @@ class Interface:
                         old_timeout_time = self.timeout_time
 
                 # Process the invoke queue.
-                while self.invoke_queue:
-                    fn, args, kwargs = self.invoke_queue.pop(0)
+                while True:
+                    with self.invoke_lock:
+                        if not self.invoke_queue:
+                            break
+                        fn, args, kwargs = self.invoke_queue.pop(0)
                     rv = fn(*args, **kwargs)
                     if rv is not None:
                         return False, rv

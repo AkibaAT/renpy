@@ -804,7 +804,7 @@ screen _exception:
         side "c r":
             xfill True
             label _("An exception has occurred.") text_size gui._scale(40)
-            text "{size=-3}[config.version!q]\n[renpy.version_only!q]\n[renpy.platform!q]{/size}":
+            text "{size=-3}[config.version!q]\n[renpy.version_display!q]\n[renpy.platform!q]{/size}":
                 textalign 1.0 yalign 0.5
 
         viewport:

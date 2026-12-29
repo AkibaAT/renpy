@@ -534,16 +534,27 @@ label _save_reload_game:
 
         renpy.music.stop()
 
+        if renpy.livereload.has_saved_game():
+            renpy.utter_restart()
+
         if renpy.session.get("_reload_slot", None) and renpy.can_load(renpy.session["_reload_slot"]):
             renpy.utter_restart()
 
         if (renpy.game.log is None) or (renpy.game.log.current is None):
             renpy.utter_restart()
 
-        renpy.session["_reload_slot"] = "_reload-1"
-
         import time
         renpy.session["_reload_time"] = time.time()
+
+        # Live reload shows the game until it's replaced.
+        if renpy.livereload.active():
+            for i in config.bottom_layers + config.layers + config.top_layers:
+                renpy.scene(layer=i)
+
+            renpy.livereload.save_game()
+            renpy.utter_restart()
+
+        renpy.session["_reload_slot"] = "_reload-1"
 
         renpy.take_screenshot((config.thumbnail_width, config.thumbnail_height))
 
@@ -569,6 +580,13 @@ label _save_reload_game:
         renpy.utter_restart()
 
 label _load_reload_game:
+
+    if renpy.livereload.has_saved_game():
+        python hide:
+            for i in config.bottom_layers + config.layers + config.top_layers:
+                renpy.scene(layer=i)
+
+            renpy.livereload.load_game()
 
     python hide:
 

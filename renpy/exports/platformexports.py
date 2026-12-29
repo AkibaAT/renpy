@@ -143,7 +143,8 @@ def invoke_in_main_thread(fn, *args, **kwargs):
     if renpy.game.context().init_phase:
         raise Exception("invoke_in_main_thread may not be called during the init phase.")
 
-    renpy.display.interface.invoke_queue.append((fn, args, kwargs))
+    with renpy.display.interface.invoke_lock:
+        renpy.display.interface.invoke_queue.append((fn, args, kwargs))
 
 
 old_battery = False

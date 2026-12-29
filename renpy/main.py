@@ -66,22 +66,25 @@ def run(restart):
     renpy.python.clean_stores()
     log_clock("Cleaning stores")
 
-    renpy.sl2.slast.load_cache()
-    log_clock("Load screen analysis")
+    # Live reload analyzes each screen when it's first shown, so deferring disk
+    # cache writes would overwrite full caches with only the screens shown so far.
+    if not renpy.livereload.active():
+        renpy.sl2.slast.load_cache()
+        log_clock("Load screen analysis")
 
-    # Analyze the screens.
-    renpy.display.screen.analyze_screens()
-    log_clock("Analyze screens")
+        # Analyze the screens.
+        renpy.display.screen.analyze_screens()
+        log_clock("Analyze screens")
 
-    if not restart:
-        renpy.sl2.slast.save_cache()
-        log_clock("Save screen analysis")
+        if not restart:
+            renpy.sl2.slast.save_cache()
+            log_clock("Save screen analysis")
 
-        renpy.pyanalysis.save_cache()
-        log_clock("Save pyanalysis")
+            renpy.pyanalysis.save_cache()
+            log_clock("Save pyanalysis")
 
-        renpy.python.compile_cache.save()
-        log_clock("Save bytecode")
+            renpy.python.compile_cache.save()
+            log_clock("Save bytecode")
 
     # Handle arguments and commands.
     if not renpy.arguments.post_init():
@@ -309,7 +312,6 @@ def load_build_info():
 
 
 def main():
-
     gc.set_threshold(*renpy.config.gc_thresholds)
 
     renpy.game.exception_info = "Before loading the script."
@@ -386,8 +388,9 @@ def main():
 
     renpy.execution.not_infinite_loop(60)
 
-    # Load bytecode from file.
-    renpy.python.compile_cache.load()
+    # Load bytecode from file, unless it's in memory.
+    if not renpy.python.compile_cache.old_bytecode_cache and not renpy.python.compile_cache.new_bytecode_cache:
+        renpy.python.compile_cache.load()
 
     # Load the script.
     renpy.game.exception_info = "While loading the script."
@@ -593,8 +596,27 @@ def main():
         renpy.translation.init_translation()
         log_clock("Init translation")
 
+        if renpy.game.args.debug_server:
+            if renpy.game.args.command != "run":
+                renpy.display.log.write("Ignoring --debug-server for non-run command %r.", renpy.game.args.command)
+            elif not renpy.config.developer:
+                renpy.display.log.write("Refusing to start debugger server because config.developer is False.")
+                if (debugger := sys.modules.get("renpy.debugger")) is not None:
+                    debugger.stop()
+            else:
+                from renpy import debugger
+
+                port = 5678 if renpy.game.args.debug_port is None else renpy.game.args.debug_port
+                if debugger.start(port=port, wait_for_client=renpy.game.args.debug_wait):
+                    log_clock("Starting debugger")
+                else:
+                    renpy.display.log.write("Failed to start debugger server.")
+        elif renpy.game.args.debug_port is not None or renpy.game.args.debug_wait:
+            renpy.display.log.write("Ignoring --debug-port/--debug-wait because --debug-server was not specified.")
+
         # Start things running.
         restart = None
+        quitting = False
 
         while True:
             if "traceback_load" in renpy.session:
@@ -610,6 +632,9 @@ def main():
                     restart = (renpy.config.end_game_transition, "_invoke_main_menu", "_main_menu")
 
             except renpy.game.QuitException:
+                quitting = True
+                if renpy.livereload.active():
+                    renpy.livereload.compiled.write_files()
                 renpy.audio.audio.fadeout_all()
                 raise
 
@@ -620,7 +645,12 @@ def main():
 
                 renpy.display.tts.stop_tts()
 
-                renpy.persistent.update(True)
+                # Live reload only writes persistent data that changed unless quitting.
+                if renpy.warp.followed is None and renpy.warp._restart_warp is None:
+                    renpy.warp.clear_preview_variables()
+                else:
+                    renpy.warp.restore_preview_persistent()
+                renpy.persistent.update(quitting or not renpy.livereload.active())
                 renpy.persistent.save_on_quit_MP()
 
                 # Reset live2d if it exists.

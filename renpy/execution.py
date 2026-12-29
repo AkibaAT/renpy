@@ -46,6 +46,10 @@ il_first_deadline: float = 0
 # The second deadline for reporting we're not in an infinite loop.
 il_second_deadline: float = 0.0
 
+# Runtime hooks installed by renpy.debugger.
+_debugger_pre_statement: Callable[[Any], None] | None = None
+_debugger_uncaught_exception: Callable[[Exception], None] | None = None
+
 
 def check_infinite_loop():
     global il_statements
@@ -180,11 +184,13 @@ class Context(renpy.object.Object):
 
     __version__ = 16
 
-    nosave = ["next_node"]
+    nosave = ["next_node", "warped"]
 
     next_node = None
 
     force_checkpoint = False
+
+    warped = False
 
     come_from_name = None
     come_from_label = None
@@ -290,6 +296,10 @@ class Context(renpy.object.Object):
         self.runtime = 0
         self.info = renpy.revertable.RevertableObject()
         self.seen = False
+
+        # True if this context was entered by cursor-follow warping, so
+        # earlier statements may not have run.
+        self.warped = False
 
         # True if there has just been an abnormal transfer of control,
         # like the start of a context, a jump, or a call. (Returns are
@@ -576,6 +586,16 @@ class Context(renpy.object.Object):
                 if renpy.config.exception_handler(te):
                     return True
 
+        e = sys.exception()
+        if isinstance(e, Exception) and (hook := _debugger_uncaught_exception) is not None:
+            try:
+                hook(e)
+            except renpy.game.CONTROL_EXCEPTIONS:
+                raise
+            except Exception:
+                renpy.display.log.write("While running debugger uncaught exception hook:")
+                renpy.display.log.exception()
+
         # RenPy default exception handler. Returns True
         # if exception NOT handled.
         return not renpy.display.error.report_exception(te)
@@ -716,6 +736,12 @@ class Context(renpy.object.Object):
                     self.next_node = None
 
                     renpy.plog(2, "    before execute {} ({}:{})", type_node_name, node.filename, node.linenumber)
+
+                    if (hook := _debugger_pre_statement) is not None:
+                        hook(node)
+
+                    if renpy.autoreload and renpy.config.live_reload:
+                        renpy.livereload.catchup.before_statement(self, node)
 
                     node.execute()
 
@@ -940,6 +966,7 @@ class Context(renpy.object.Object):
         rv.abnormal = self.abnormal
         rv.last_abnormal = self.last_abnormal
         rv.abnormal_stack = list(self.abnormal_stack)
+        rv.warped = self.warped
 
         rv.interacting = False
 

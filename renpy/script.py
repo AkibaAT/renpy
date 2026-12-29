@@ -140,6 +140,13 @@ class Script:
             self.key = None
 
         self.namemap = {}
+
+        # Maps the elided filename of a script to its statements.
+        self.file_stmts: dict[str, list[renpy.ast.Node]] = {}
+
+        # The source each script was loaded from, by path.
+        self.sources: dict[str, bytes] = {}
+
         self.all_stmts = []
         self.all_pycode = []
 
@@ -521,7 +528,8 @@ class Script:
 
         all_stmts = collapse_stmts(stmts)
 
-        version = int(time.time() * 100) & 0xFFFFFFFF
+        # Bit 31 is dropped by IntegerSlot's 32-bit (value << 1) shift.
+        version = int(time.time() * 100) & 0x7FFFFFFF
 
         old_names = {s.name for s in all_stmts}
 
@@ -587,6 +595,8 @@ class Script:
         initcode = []
 
         stmts = self.finish_load(stmts, initcode, False, expressions=expressions)
+        if stmts and hasattr(self, "file_stmts"):
+            self.file_stmts.setdefault(stmts[0].filename, stmts)
 
         initcode.sort(key=lambda i: i[0])
 
@@ -803,15 +813,59 @@ class Script:
 
         return zlib.decompress(data)
 
-    def static_transforms(self, stmts):
+    def static_transforms(self, stmts, replaced=()):
         """
         This performs transformations on the script that can be performed
         statically. When possible, these transforms are stored in slot 2
         of the rpyc file.
+
+        `replaced`
+            Statements in the running script that `stmts` replace.
         """
 
         # Generate translate nodes.
-        renpy.translation.restructure(stmts)
+        renpy.translation.restructure(stmts, replaced)
+
+    def rpyc_metadata(self):
+        """
+        What a .rpyc file stores about statements that were parsed.
+        """
+
+        return {
+            "version": script_version,
+            "key": self.key or "unlocked",
+            "deferred_parse_errors": renpy.parser.deferred_parse_errors,
+            "expressions": renpy.parser.parsed_expressions,
+        }
+
+    def write_rpyc(self, rpycfn, data, stmts, digest, replaced=()):
+        """
+        Restructures `stmts`, then writes them to `rpycfn` if it's given.
+        Returns True unless writing `rpycfn` failed.
+        """
+
+        if rpycfn is None:
+            self.static_transforms(stmts, replaced)
+            return True
+
+        fn = os.path.basename(rpycfn)
+
+        before_static_transforms = dumps((data, stmts), bad_reduction_name=f"<{fn} rpyc data>")
+        self.static_transforms(stmts, replaced)
+        after_static_transforms = dumps((data, stmts), bad_reduction_name=f"<{fn} transformed rpyc data>")
+
+        try:
+            with open(rpycfn, "wb") as f:
+                self.write_rpyc_header(f)
+                self.write_rpyc_data(f, 1, before_static_transforms)
+                self.write_rpyc_data(f, 2, after_static_transforms)
+                self.write_rpyc_md5(f, digest)
+            return True
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
+            return False
 
     def load_file(self, dir, fn):
         # Used to only find the deferred parse errors from this file.
@@ -837,18 +891,15 @@ class Script:
 
                 stmts = renpy.parser.parse(fullfn)
 
-                data = {}
-                data["version"] = script_version
-                data["key"] = self.key or "unlocked"
-                data["deferred_parse_errors"] = renpy.parser.deferred_parse_errors
-                data["expressions"] = renpy.parser.parsed_expressions
+                data = self.rpyc_metadata()
 
                 if stmts is None:
                     return data, []
 
                 used_names = set()
+                mergefns = [oldrpycfn, rpycfn]
 
-                for mergefn in [oldrpycfn, rpycfn]:
+                for mergefn in mergefns:
                     self.record_pycode = False
 
                     # See if we have a corresponding .rpyc file. If so, then
@@ -870,35 +921,21 @@ class Script:
 
                 self.assign_names(stmts, renpy.lexer.elide_filename(fullfn))
 
-                pickle_data_before_static_transforms = dumps(
-                    (data, stmts),
-                    bad_reduction_name=f"<{fn} rpyc data>",
-                )
-
-                self.static_transforms(stmts)
-
-                pickle_data_after_static_transforms = dumps(
-                    (data, stmts),
-                    bad_reduction_name=f"<{fn} transformed rpyc data>",
-                )
-
                 # Parallel testcase projects share the common directory and can parse the same source concurrently.
                 readonly_common = dir == renpy.config.commondir and os.environ.get("RENPY_TEST_READONLY_COMMON") == "1"
-                if not renpy.macapp and not readonly_common:
+                write_target = None if renpy.macapp or readonly_common else rpycfn
+
+                if write_target is not None:
                     try:
-                        with open(rpycfn, "wb") as f:
-                            self.write_rpyc_header(f)
-                            self.write_rpyc_data(f, 1, pickle_data_before_static_transforms)
-                            self.write_rpyc_data(f, 2, pickle_data_after_static_transforms)
+                        with open(fullfn, "rb") as fullf:
+                            rpydigest = hashlib.md5(fullf.read() + RPYC_MAGIC).digest()
+                    except OSError:
+                        write_target = None
+                        rpydigest = None
+                else:
+                    rpydigest = None
 
-                            with open(fullfn, "rb") as fullf:
-                                rpydigest = hashlib.md5(fullf.read() + RPYC_MAGIC).digest()
-
-                            self.write_rpyc_md5(f, rpydigest)
-                    except Exception:
-                        import traceback
-
-                        traceback.print_exc()
+                self.write_rpyc(write_target, data, stmts, rpydigest)
 
                 self.loaded_rpy = True
 
@@ -969,6 +1006,8 @@ class Script:
 
         renpy.game.exception_info = "While loading the script."
 
+        source_data = None
+
         # This can only be a .rpyc file, since we're loading it
         # from an archive.
         if dir is None:
@@ -1006,7 +1045,9 @@ class Script:
                 source, rpyfn = rpyfns[0]
 
                 with open(rpyfn, "rb") as f:
-                    rpydigest = hashlib.md5(f.read() + RPYC_MAGIC).digest()
+                    source_data = f.read()
+
+                rpydigest = hashlib.md5(source_data + RPYC_MAGIC).digest()
             else:
                 source = source_extensions[-1]
                 rpyfn = dir + "/" + fn + source_extensions[-1]
@@ -1081,6 +1122,12 @@ class Script:
         self.finish_load(stmts, initcode, filename=lastfn, expressions=data.get("expressions"))
 
         self.digest.update(digest)  # type: ignore
+
+        if stmts:
+            self.file_stmts[stmts[0].filename] = stmts
+
+            if renpy.autoreload and source_data is not None and rpyfn is not None:
+                self.sources[rpyfn.replace("\\", "/")] = source_data
 
     def update_bytecode(self, expressions: renpy.parser.ExpressionsList | None = None):
         """

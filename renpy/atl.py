@@ -310,9 +310,11 @@ def compile_all():
 
     global compile_queue
 
-    for i in compile_queue:
-        if i.atl.constant == GLOBAL_CONST:
-            i.compile()
+    # Live reload compiles transforms when they're first used.
+    if not renpy.livereload.active():
+        for i in compile_queue:
+            if i.atl.is_constant():
+                i.compile()
 
     compile_queue = []
 
@@ -491,7 +493,7 @@ class ATLTransformBase(renpy.object.Object):
         # Only take the execution state if the contexts haven't changed in
         # a way that would affect the execution of the ATL.
 
-        if t.atl.constant != GLOBAL_CONST:
+        if not t.atl.is_constant():
             block = self.get_block()
             if block is None:
                 block = self.compile()
@@ -665,7 +667,7 @@ class ATLTransformBase(renpy.object.Object):
         properties.
         """
 
-        constant = self.atl.constant == GLOBAL_CONST
+        constant = self.atl.is_constant()
 
         if not constant:
             missing = set(self.parameters.parameters) - set(self.context.context)
@@ -920,6 +922,11 @@ class RawBlock(RawStatement):
     # and use this value for all ATLTransform that use us as an atl.
     compiled_block = None
 
+    unanalyzed = None
+    """
+    The parameters to analyze this block with when it's first used, or None.
+    """
+
     inherit: tuple[str, ...] | None = None
     """
     The property names given by the inherit statement, () for `inherit None`, or None if there is no
@@ -946,7 +953,40 @@ class RawBlock(RawStatement):
         for i in self.statements:
             i.predict(ctx)
 
+    def forget_analysis(self):
+        """
+        Returns to the state before analysis.
+        """
+
+        self.constant = None
+        self.has_child = True
+        self.compiled_block = None
+        self.unanalyzed = None
+
+    def is_constant(self):
+        """
+        Returns true if this block can be compiled once.
+        """
+
+        if self.unanalyzed is not None:
+            parameters = self.unanalyzed
+            self.unanalyzed = None
+            self.analyze_now(parameters)
+
+        return self.constant == GLOBAL_CONST
+
     def analyze(self, parameters=None):
+        """
+        Decides if this block is constant, possibly on first use.
+        """
+
+        if renpy.livereload.active():
+            self.forget_analysis()
+            self.unanalyzed = renpy.ast.EMPTY_PARAMETERS if parameters is None else parameters
+        else:
+            self.analyze_now(parameters)
+
+    def analyze_now(self, parameters=None):
         analysis = Analysis(None)
 
         # Apply the passed parameters to take into account

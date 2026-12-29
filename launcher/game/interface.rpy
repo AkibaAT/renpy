@@ -91,7 +91,7 @@ init python in interface:
 
     # Version.
     import re
-    version = re.sub(r'\.\d+(\w*)$', r'\1', renpy.version())
+    version = re.sub(r'(\d+\.\d+\.\d+)\.\d+', r'\1', renpy.version(), count=1)
 
 # This displays the bottom of the screen. If the tooltip is not None, this displays the
 # tooltip. Otherwise, it displays a list of links (to various websites, and to the

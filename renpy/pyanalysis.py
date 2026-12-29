@@ -172,6 +172,9 @@ pure_functions = {
     "renpy.version_only",
     "renpy.version_tuple",
     "renpy.version_name",
+    "renpy.edition",
+    "renpy.website",
+    "renpy.version_display",
     "renpy.license",
 }
 
@@ -972,5 +975,7 @@ def save_cache():
 
         with open(renpy.loader.get_path(CACHE_FILENAME), "wb") as f:
             f.write(data)
+
+        ccache.updated = False
     except Exception:
         pass

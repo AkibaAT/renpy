@@ -161,6 +161,12 @@ label _after_warp:
     else:
         return
 
+# Warp lands here when a label returns so the last scene stays up.
+label _warp_end:
+
+    pause
+    return
+
 
 
 # Common code for _start and _start_replay.
